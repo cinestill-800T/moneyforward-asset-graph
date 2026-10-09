@@ -1,88 +1,23 @@
-import { EXTENSION_VERSION } from '../core/config.js';
 import { showGraphModal } from '../features/asset-graph.js';
 import { showSettingsModal } from './modal.js';
+import { settingsStore, applySettings } from '../core/config.js';
+import { icon } from './shared.js';
 
 export function createPanel() {
-    const existing = document.getElementById('mf-extension-panel');
-    if (existing) existing.remove();
-
-    const panel = document.createElement('div');
-    panel.id = 'mf-extension-panel';
-
-    const iconSvg = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path d="M3 21H21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-    <path d="M6 17L11 12L15 16L21 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M6 17V13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-    <path d="M11 12V17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-    <path d="M15 16V17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-    <path d="M21 8V17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-  </svg>`;
-
-    panel.innerHTML = `
-    <div id="mf-extension-header">
-      <div class="mf-title">
-        <span class="mf-icon-wrapper">${iconSvg}</span>
-        <span>Asset Graph <span class="mf-version">v${EXTENSION_VERSION}</span></span>
-      </div>
-      <div class="mf-header-actions">
-          <div class="mf-header-btn" id="mf-btn-settings" title="設定">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3"></circle>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-          </div>
-          <div class="mf-header-btn" id="mf-extension-toggle" title="折りたたむ">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-          </div>
-      </div>
-    </div>
-    
-    <div id="mf-extension-body">
-      <div class="mf-section">
-        <div class="mf-panel-kicker">Portfolio cockpit</div>
-        <p class="mf-panel-copy">資産推移の確認、CSV保存、画像コピーまでをひとつのビューで扱えます。</p>
-        <div class="mf-panel-stat-row" aria-hidden="true">
-          <span>Trend</span>
-          <span>Daily</span>
-          <span>Export</span>
-        </div>
-        <button id="btn-show-graph" class="mf-btn mf-btn-primary mf-main-action">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <path d="M3 3v18h18" />
-                <path d="M18 17l-6-10-6 10" />
-                <path d="M12 17V7" />
-            </svg>
-            グラフを表示
-        </button>
-      </div>
-
-      <div class="mf-support-wrap">
-        <a href="https://www.buymeacoffee.com/cinestill_800t" target="_blank" class="mf-btn-donate" title="開発者を支援する">
-           <span>開発者を支援</span>
-        </a>
-      </div>
-    </div>
-  `;
+    if (document.getElementById('mf-extension-panel')) return;
+    const panel = document.createElement('aside');
+    panel.id = 'mf-extension-panel'; panel.className = 'mf-app mf-launcher';
+    panel.setAttribute('aria-label', 'Asset Graph');
+    panel.innerHTML = `<button type="button" id="btn-show-graph" aria-label="グラフを表示">${icon('chart')}<span>グラフを表示</span></button><button type="button" id="btn-show-settings" class="mf-icon-button" aria-label="テーマと設定">${icon('settings')}</button><button type="button" id="mf-extension-toggle" class="mf-icon-button" aria-label="パネルを折りたたむ" aria-expanded="true">${icon('chevron')}</button>`;
     document.body.appendChild(panel);
-
-    const toggleBtn = document.getElementById('mf-extension-toggle');
-    toggleBtn.addEventListener('click', () => {
-        panel.classList.toggle('mf-minimized');
-        const isMinimized = panel.classList.contains('mf-minimized');
-
-        if (isMinimized) {
-            toggleBtn.title = "展開する";
-            toggleBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
-        } else {
-            toggleBtn.title = "折りたたむ";
-            toggleBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
-        }
+    panel.querySelector('#btn-show-graph').addEventListener('click', showGraphModal);
+    panel.querySelector('#btn-show-settings').addEventListener('click', showSettingsModal);
+    panel.querySelector('#mf-extension-toggle').addEventListener('click', event => {
+        const collapsed = panel.classList.toggle('is-collapsed');
+        const button = event.currentTarget;
+        button.setAttribute('aria-expanded', String(!collapsed));
+        button.setAttribute('aria-label', collapsed ? 'パネルを展開する' : 'パネルを折りたたむ');
     });
-
-    document.getElementById('btn-show-graph').addEventListener('click', () => {
-        showGraphModal(null);
-    });
-    document.getElementById('mf-btn-settings').addEventListener('click', showSettingsModal);
+    applySettings(panel, settingsStore.get());
+    settingsStore.subscribe(settings => applySettings(panel, settings));
 }

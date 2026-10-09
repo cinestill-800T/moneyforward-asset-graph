@@ -1,6 +1,6 @@
 # MoneyForward Asset Graph
 
-[![Version](https://img.shields.io/badge/version-2.8.1-2563eb)](manifest.json)
+[![Version](https://img.shields.io/badge/version-2.9.0-2563eb)](manifest.json)
 [![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-16a34a)](manifest.json)
 [![Chrome](https://img.shields.io/badge/Browser-Google%20Chrome-4285f4)](https://www.google.com/chrome/)
 [![Privacy](https://img.shields.io/badge/privacy-local%20only-0f766e)](PRIVACY_POLICY.md)
@@ -12,7 +12,7 @@
 
 ## 現在のバージョン
 
-- Extension version: `2.8.1`
+- Extension version: `2.9.0`
 - Manifest: `Manifest V3`
 - 対象ページ: `https://moneyforward.com/bs/history*`
 - 利用権限: `storage`
@@ -68,17 +68,43 @@ release/moneyforward-asset-graph/
 release/moneyforward-asset-graph.zip
 ```
 
+ビルドにはBash、Python 3、releaseではzipが必要です。スクリプト自身の位置からリポジトリを解決するため、別の作業ディレクトリからも実行できます。出力前にmanifestのバージョン形式と参照ファイルを検証します。
+
 ZIPには拡張機能として必要なファイルのみを含め、`.DS_Store` や `__MACOSX` は除外されます。
 
 ## 使い方
 
 1. マネーフォワード ME の資産推移画面を開きます。
 2. 画面上に追加される「グラフを表示」ボタンをクリックします。
-3. 表示期間、抽出条件、グラフ形式を選びます。
-4. 「再取得・描画」で最新データを取得してグラフを更新します。
+3. 表示期間、抽出条件、グラフ形式を選びます。条件に応じて自動的に表示を更新します。
+4. 「更新」でキャッシュを含めて取得し直します。
 5. 必要に応じてCSV保存、CSVコピー、画像コピーを実行します。
 
 グラフ上をドラッグすると一時的に拡大表示できます。ズーム解除で元の期間表示に戻り、CSVやサマリーには影響しません。
+
+表示期間は「1年・3年・5年・10年・全期間」を維持し、初期値は10年です。全期間は従来通り最大20年です。指定年・任意期間は「詳細設定」から選べます。
+
+移動平均は「なし・10日・20日・1ヶ月・3ヶ月」から選択でき、初期状態では無効です。1ヶ月は30日、3ヶ月は90日として、表示日を含む直近の日次資産総額を平均します。月末・特定日の抽出前のデータを使うため、表示点の間隔を変えても計算期間は変わりません。欠損日は除外し、期間に満たない場合は取得済みデータで計算します。日次表示では必要な前月以前のデータも取得し、取得に失敗した月を含む区間の移動平均は非表示にして通知します。
+
+## 開発計画と検証
+
+- [採用済みの最適化・リファクタリング計画](docs/refactoring-plan.md)
+- [実装したデザインとスクリーンショットの生成方法](docs/design-refresh.md)
+
+日付・CSV・移動平均・予測・期間・取得・キャッシュ・設定移行のテストは、Node.js 24で実行できます。
+
+```bash
+TZ=Asia/Tokyo node --test --test-isolation=none tests/*.test.mjs
+```
+
+LinuxのChromiumと `design-assets` の依存関係がある環境では、ビルド済みコードのブラウザ検証も実行できます。
+
+```bash
+scripts/build_extension.sh debug
+node tests/browser-smoke.cjs
+```
+
+この検証は架空のCSVと保存領域を使い、期間の維持、移動平均の4期間、月をまたぐ計算、積み上げ・増減・予測、連続操作、取得中止、部分失敗、CSV、ズーム、テーマ、小さい画面での表示を確認します。`debug/design-desktop.png`、`debug/design-light.png`、`debug/design-mobile.png`に実画面を保存します。実際の拡張機能インストール、ログイン、MoneyForwardからの取得は別途確認が必要です。
 
 ## プロジェクト構成
 
@@ -88,7 +114,8 @@ moneyforward-asset-graph/
 ├── loader.js                  # コンテンツスクリプトの読み込み
 ├── style.css                  # 拡張UIのスタイル
 ├── src/
-│   ├── api/                   # データ取得、キャッシュ、CSV生成
+│   ├── api/                   # 月別データ取得、キャッシュ
+│   ├── domain/                # 日付、CSV、資産計算・抽出・出力
 │   ├── core/                  # 初期化、設定
 │   ├── features/              # グラフ表示機能
 │   ├── ui/                    # パネル、モーダル
@@ -107,7 +134,7 @@ moneyforward-asset-graph/
 
 ## リリース手順
 
-1. `manifest.json` と `src/core/config.js` のバージョンを更新します。
+1. `manifest.json` のバージョンを更新します。UIは`chrome.runtime.getManifest()`から参照します。
 2. `CHROMEWEBSTORE.md` の Version History と掲載情報を更新します。
 3. `scripts/build_extension.sh release` を実行します。
 4. `release/moneyforward-asset-graph.zip` をChrome Web Store Developer Dashboardへアップロードします。

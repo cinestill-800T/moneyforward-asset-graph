@@ -1,271 +1,75 @@
-import { getCacheKey, isCacheable } from './cache.js';
+import { createAssetCache } from './cache.js';
+import { addDays, monthsBetween, monthEnd } from '../domain/dates.js';
+import { mergeRecords, parseAssetCSV } from '../domain/assets.js';
 
-let activeOperation = null;
-
-function beginOperation() {
-    if (activeOperation) return null;
-    activeOperation = Symbol('fetch-operation');
-    return activeOperation;
+export class AssetRequestError extends Error {
+    constructor(kind, message) { super(message); this.name = 'AssetRequestError'; this.kind = kind; }
 }
 
-function endOperation(operation) {
-    if (activeOperation === operation) {
-        activeOperation = null;
-    }
-}
-
-function hasExtensionStorage() {
-    return typeof chrome !== 'undefined' && Boolean(chrome.storage?.local);
-}
-
-function removeLegacyCache(key) {
-    try {
-        localStorage.removeItem(key);
-    } catch {
-        // Ignore pages that block localStorage access.
-    }
-}
-
-async function getCachedValue(key) {
-    if (!hasExtensionStorage()) return null;
-    const cached = await chrome.storage.local.get(key);
-    removeLegacyCache(key);
-    return typeof cached[key] === 'string' ? cached[key] : null;
-}
-
-async function setCachedValue(key, value) {
-    if (!hasExtensionStorage()) return;
-    await chrome.storage.local.set({ [key]: value });
-    removeLegacyCache(key);
-}
-
-// ==========================================
-// データ取得ロジック (共通)
-// ==========================================
-export async function fetchData(years, onProgress) {
-    const operation = beginOperation();
-    if (!operation) return null;
-
-    try {
-        const maxYears = years === 'all' ? 20 : parseInt(years, 10);
-        const totalMonths = maxYears * 12;
-
-        const now = new Date();
-        let targetDate = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-
-        const tasks = [];
-        for (let i = 0; i < totalMonths; i++) {
-            const dateStr = formatDate(targetDate);
-            tasks.push({
-                dateStr: dateStr,
-                url: `https://moneyforward.com/bs/history/list/${dateStr}/monthly/csv`,
-                cacheKey: getCacheKey(dateStr),
-                isCacheable: isCacheable(dateStr)
-            });
-            targetDate = getPrevMonthEnd(targetDate);
-        }
-
-        let allCsvRows = [];
-        let headers = [];
-
-        const BATCH_SIZE = 6; // ブラウザの同時接続数制限を考慮して調整
-        for (let i = 0; i < tasks.length; i += BATCH_SIZE) {
-            const batch = tasks.slice(i, i + BATCH_SIZE);
-            const progress = Math.round(((i + 1) / tasks.length) * 100);
-            if (onProgress) onProgress(progress);
-
-            const promises = batch.map(async (task) => {
-                try {
-                    // キャッシュチェック
-                    if (task.isCacheable) {
-                        const cachedCSV = await getCachedValue(task.cacheKey);
-                        if (cachedCSV) {
-                            const rows = parseCSV(cachedCSV);
-                            if (rows.length > 1) return rows;
-                        }
-                    }
-
-                    // 通信取得
-                    const res = await fetch(task.url);
-                    if (!res.ok) return null;
-                    const blob = await res.blob();
-                    const text = await readBlobAsText(blob, 'Shift_JIS');
-
-                    const rows = parseCSV(text);
-                    if (rows.length > 1) {
-                        // キャッシュ保存
-                        if (task.isCacheable) {
-                            try {
-                                await setCachedValue(task.cacheKey, text);
-                            } catch (e) { console.warn('Cache storage failed (quota exceeded?)', e); }
-                        }
-                        return rows;
-                    }
-                    return null;
-                } catch (e) {
-                    return null;
-                }
-            });
-
-            const results = await Promise.all(promises);
-
-            results.forEach(rows => {
-                if (rows) {
-                    if (headers.length === 0) headers = rows[0];
-                    allCsvRows.push(...rows.slice(1));
-                }
-            });
-
-            await new Promise(r => setTimeout(r, 50));
-        }
-
-        if (allCsvRows.length === 0) {
-            return null;
-        }
-
-        // 日付順ソート（新しい順）
-        allCsvRows.sort((a, b) => parseLocalDate(b[0]) - parseLocalDate(a[0]));
-        const uniqueRows = unique(allCsvRows);
-
-        return { headers, rows: uniqueRows };
-
-    } catch (err) {
-        console.error(err);
-        return null;
-    } finally {
-        endOperation(operation);
-    }
-}
-
-// ==========================================
-// 特定月のデータ取得（日次モード用）
-// ==========================================
-export async function fetchMonthlyData(year, month) {
-    const operation = beginOperation();
-    if (!operation) return null;
-
-    try {
-        // 対象月の月末日を計算
-        const lastDay = new Date(year, month, 0); // monthは1-indexed
-        const dateStr = formatDate(lastDay);
-        const cacheKey = `mf_daily_${year}_${month}`;
-
-        // キャッシュチェック（当月以外はキャッシュ可能）
-        const now = new Date();
-        const isCurrentMonth = year === now.getFullYear() && month === (now.getMonth() + 1);
-
-        if (!isCurrentMonth) {
-            const cached = await getCachedValue(cacheKey);
-            if (cached) {
-                try {
-                    return JSON.parse(cached);
-                } catch (e) { /* ignore */ }
+/** Shared month repository. Requests are abortable and have no global lock. */
+export function createAssetRepository({ fetcher = (...args) => fetch(...args), cache = createAssetCache(), concurrency = 6, now = () => new Date() } = {}) {
+    async function getMonth(month, { force = false, signal } = {}) {
+        signal?.throwIfAborted();
+        if (!force) {
+            try {
+                const saved = await cache.get(month);
+                if (saved) return { ...parseAssetCSV(saved.csv), fetchedAt: saved.fetchedAt };
+            } catch {
+                signal?.throwIfAborted();
+                // Storage failure must not prevent a live request.
             }
         }
-
-        const url = `https://moneyforward.com/bs/history/list/${dateStr}/monthly/csv`;
-        const res = await fetch(url);
-        if (!res.ok) return null;
-        const blob = await res.blob();
-        const text = await readBlobAsText(blob, 'Shift_JIS');
-        const rows = parseCSV(text);
-
-        if (rows.length <= 1) return null;
-
-        const headers = rows[0];
-        let dataRows = rows.slice(1);
-
-        // 対象月のデータだけにフィルタリング
-        dataRows = dataRows.filter(r => {
-            const d = parseLocalDate(r[0]);
-            return d.getFullYear() === year && (d.getMonth() + 1) === month;
-        });
-
-        // 日付順ソート（古い順）
-        dataRows.sort((a, b) => parseLocalDate(a[0]) - parseLocalDate(b[0]));
-
-        const result = { headers, rows: dataRows };
-
-        // 当月以外はキャッシュ保存
-        if (!isCurrentMonth) {
-            try {
-                await setCachedValue(cacheKey, JSON.stringify(result));
-            } catch (e) { console.warn('Cache storage failed', e); }
+        const response = await fetcher(`https://moneyforward.com/bs/history/list/${monthEnd(month)}/monthly/csv`, { credentials: 'same-origin', signal });
+        if (response.status === 401 || response.status === 403) throw new AssetRequestError('auth', 'MoneyForwardのログイン状態を確認してください');
+        if (!response.ok) throw new AssetRequestError('http', `取得に失敗しました（HTTP ${response.status}）`);
+        const text = new TextDecoder('shift_jis').decode(await response.arrayBuffer());
+        signal?.throwIfAborted();
+        if (/text\/html/i.test(response.headers?.get('content-type') || '') || /^\s*(?:<!doctype\s+html|<html)/i.test(text)) {
+            throw new AssetRequestError('auth', 'CSVを取得できません。MoneyForwardのログイン状態を確認してください');
         }
-
-        return result;
-    } catch (e) {
-        console.error('fetchMonthlyData error:', e);
-        return null;
-    } finally {
-        endOperation(operation);
+        let data;
+        try { data = parseAssetCSV(text); }
+        catch (error) { throw new AssetRequestError('format', error.message); }
+        const fetchedAt = now().toISOString();
+        let cacheWarning = false;
+        try { await cache.set(month, text, fetchedAt); } catch { cacheWarning = true; }
+        signal?.throwIfAborted();
+        return { ...data, fetchedAt, cacheWarning };
     }
-}
 
-// --- ヘルパー関数 ---
-
-export function formatDate(date) {
-    const y = date.getFullYear();
-    const m = ('0' + (date.getMonth() + 1)).slice(-2);
-    const d = ('0' + date.getDate()).slice(-2);
-    return `${y}-${m}-${d}`;
-}
-
-function getPrevMonthEnd(date) { return new Date(date.getFullYear(), date.getMonth(), 0); }
-
-export function parseLocalDate(dateString) {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString || '');
-    if (match) {
-        const [, year, month, day] = match;
-        return new Date(Number(year), Number(month) - 1, Number(day));
-    }
-    return new Date(dateString);
-}
-
-function readBlobAsText(blob, encoding) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsText(blob, encoding);
-    });
-}
-
-function parseCSV(text) {
-    const lines = text.split(/\r\n|\n|\r/).filter(line => line.trim() !== '');
-    return lines.map(line => {
-        const res = []; let current = ''; let inQuote = false;
-        for (let i = 0; i < line.length; i++) {
-            const char = line[i];
-            if (char === '"') inQuote = !inQuote;
-            else if (char === ',' && !inQuote) { res.push(current); current = ''; }
-            else current += char;
+    async function loadRange({ start, end, lookbackDays = 0, force = false, signal, onProgress = () => {} }) {
+        const months = monthsBetween(lookbackDays ? addDays(start, 1 - lookbackDays) : start, end);
+        const results = new Array(months.length);
+        const failures = [];
+        let cursor = 0, completed = 0;
+        async function worker() {
+            while (cursor < months.length) {
+                signal?.throwIfAborted();
+                const index = cursor++, month = months[index];
+                try {
+                    const data = await getMonth(month, { force, signal });
+                    results[index] = { ...data, records: data.records.filter(record => record.date.startsWith(month)) };
+                    if (data.invalidRows) failures.push({ month, kind: 'format', message: `${data.invalidRows}件の不正な行を除外しました` });
+                } catch (error) {
+                    if (signal?.aborted || error.name === 'AbortError') throw error;
+                    failures.push({ month, kind: error.kind || 'network', message: error.kind ? error.message : '通信に失敗しました' });
+                }
+                completed++;
+                onProgress({ completed, total: months.length });
+            }
         }
-        res.push(current);
-        return res.map(val => val.replace(/^"|"$/g, '').replace(/""/g, '"'));
-    });
+        await Promise.all(Array.from({ length: Math.min(concurrency, months.length) }, worker));
+        signal?.throwIfAborted();
+        const valid = results.filter(Boolean);
+        const headers = [...new Set(valid.flatMap(result => result.headers))];
+        const timestamps = valid.map(result => result.fetchedAt).filter(Boolean).sort();
+        return {
+            headers, records: mergeRecords(...valid.map(result => result.records)), failures,
+            fetchedAt: timestamps.at(-1) || null,
+            cacheWarning: valid.some(result => result.cacheWarning), requestedMonths: months
+        };
+    }
+    return { getMonth, loadRange };
 }
 
-function unique(rows) {
-    const seen = new Set();
-    return rows.filter(row => {
-        const key = row.join(',');
-        if (seen.has(key)) return false;
-        seen.add(key); return true;
-    });
-}
-
-export function generateCSV(rows) {
-    return rows.map(row => row.map(f => `"${String(f).replace(/"/g, '""')}"`).join(',')).join('\n');
-}
-
-export function downloadCSV(csv, filename) {
-    const bom = new Uint8Array([0xEF, 0xBB, 0xBF]);
-    const blob = new Blob([bom, csv], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-}
+export const assetRepository = createAssetRepository();

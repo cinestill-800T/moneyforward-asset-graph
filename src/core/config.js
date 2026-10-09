@@ -1,7 +1,10 @@
-export const EXTENSION_VERSION = '2.8.1';
+import { getStorage } from './storage.js';
 
-// カラープリセット定義
+// manifest.json is the only version source; no duplicate constant to update.
+export const EXTENSION_VERSION = globalThis.chrome?.runtime?.getManifest?.().version || 'development';
+
 export const COLOR_PRESETS = [
+    { name: "Graphite Blue", colors: ["#76a6ff", "#7ed8ac", "#e3b66a", "#e6edf6"] },
     { name: "Aurum Graphite", colors: ['hsl(198 92% 64%)', 'hsl(156 72% 52%)', 'hsl(44 96% 62%)', 'hsl(220 24% 92%)'] },
     { name: "Signal Cyan", colors: ['hsl(207 96% 66%)', 'hsl(178 78% 54%)', 'hsl(255 86% 74%)', 'hsl(218 28% 93%)'] },
     { name: "Obsidian Mint", colors: ['hsl(162 73% 48%)', 'hsl(207 82% 62%)', 'hsl(48 91% 58%)', 'hsl(154 22% 91%)'] },
@@ -24,66 +27,52 @@ export const COLOR_PRESETS = [
     { name: "Retro Quant", colors: ['hsl(356 78% 58%)', 'hsl(48 94% 60%)', 'hsl(150 60% 46%)', 'hsl(42 66% 91%)'] }
 ];
 
-export const DEFAULT_THEME = {
-    color1: COLOR_PRESETS[0].colors[0],
-    color2: COLOR_PRESETS[0].colors[1],
-    color3: COLOR_PRESETS[0].colors[2],
-    color4: COLOR_PRESETS[0].colors[3]
-};
+export const DEFAULT_THEME = Object.fromEntries(COLOR_PRESETS[0].colors.map((color, index) => [`color${index + 1}`, color]));
+const SETTINGS_KEY = 'mf_settings_v1';
 
-// 現在のテーマ設定 (メモリ上)
-export let currentTheme = { ...DEFAULT_THEME };
-
-// ダークモード状態
-export let isDarkMode = true;
-
-// --- テーマ管理 ---
-export function loadTheme() {
-    const saved = localStorage.getItem('mf_ext_theme');
-    if (saved) {
-        try {
-            const parsed = JSON.parse(saved);
-            currentTheme = { ...DEFAULT_THEME, ...parsed };
-        } catch (e) {
-            console.error('Theme load error', e);
-        }
+function cleanTheme(theme) {
+    const colors = { ...DEFAULT_THEME };
+    for (const key of Object.keys(colors)) {
+        if (typeof theme?.[key] === 'string' && /^(#[0-9a-f]{3,8}|hsl\([\d.,% /a-z-]+\))$/i.test(theme[key])) colors[key] = theme[key];
     }
-    applyTheme(currentTheme);
+    return colors;
 }
 
-export function saveTheme(theme) {
-    currentTheme = theme;
-    localStorage.setItem('mf_ext_theme', JSON.stringify(theme));
-    applyTheme(theme);
+export function createSettingsStore(storage = getStorage(), legacy = globalThis.localStorage) {
+    let settings = { theme: { ...DEFAULT_THEME }, dark: true };
+    const listeners = new Set();
+    const snapshot = () => ({ ...settings, theme: { ...settings.theme } });
+    return {
+        get: snapshot,
+        async load() {
+            const saved = (await storage.get(SETTINGS_KEY))[SETTINGS_KEY];
+            if (saved) settings = { theme: cleanTheme(saved.theme), dark: saved.dark !== false };
+            else {
+                let theme, dark;
+                try {
+                    theme = JSON.parse(legacy?.getItem('mf_ext_theme') || 'null');
+                    dark = legacy?.getItem('mf_ext_dark_mode');
+                } catch { /* Keep defaults if legacy storage is unavailable or invalid. */ }
+                settings = { theme: cleanTheme(theme), dark: dark == null ? true : dark === 'true' };
+                await storage.set({ [SETTINGS_KEY]: snapshot() });
+                // Remove old keys only after a successful migration.
+                try { legacy?.removeItem('mf_ext_theme'); legacy?.removeItem('mf_ext_dark_mode'); } catch { /* Optional cleanup. */ }
+            }
+            return snapshot();
+        },
+        async save(patch) {
+            const next = { theme: cleanTheme(patch.theme || settings.theme), dark: patch.dark ?? settings.dark };
+            await storage.set({ [SETTINGS_KEY]: next });
+            settings = next;
+            for (const listener of listeners) listener(snapshot());
+        },
+        subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
+    };
 }
 
-export function applyTheme(theme) {
-    const r = document.documentElement;
-    r.style.setProperty('--mf-color-1', theme.color1);
-    r.style.setProperty('--mf-color-2', theme.color2);
-    r.style.setProperty('--mf-color-3', theme.color3);
-    r.style.setProperty('--mf-color-4', theme.color4);
-}
+export const settingsStore = createSettingsStore();
 
-// --- ダークモード管理 ---
-export function loadDarkMode() {
-    const saved = localStorage.getItem('mf_ext_dark_mode');
-    isDarkMode = saved === null ? true : saved === 'true';
-    applyDarkMode(isDarkMode);
-}
-
-export function saveDarkMode(enabled) {
-    isDarkMode = enabled;
-    localStorage.setItem('mf_ext_dark_mode', String(enabled));
-    applyDarkMode(enabled);
-}
-
-export function applyDarkMode(enabled) {
-    if (enabled) {
-        document.documentElement.classList.add('mf-dark');
-        document.documentElement.classList.remove('mf-light');
-    } else {
-        document.documentElement.classList.remove('mf-dark');
-        document.documentElement.classList.add('mf-light');
-    }
+export function applySettings(root, { theme, dark }) {
+    root.dataset.theme = dark ? 'dark' : 'light';
+    for (let i = 1; i <= 4; i++) root.style.setProperty(`--mf-accent-${i}`, theme[`color${i}`]);
 }

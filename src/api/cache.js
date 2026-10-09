@@ -1,75 +1,55 @@
-// --- キャッシュ管理ヘルパー ---
+import { getStorage } from '../core/storage.js';
+import { monthEnd, today } from '../domain/dates.js';
+import { generateCSV } from '../domain/csv.js';
 
-export function getCacheKey(dateStr) {
-    return `mf_cache_${dateStr}`;
-}
+const PREFIX = 'mf_assets_v1_';
+const isCacheKey = key => key.startsWith(PREFIX) || key.startsWith('mf_cache_') || key.startsWith('mf_daily_');
 
-export function isCacheable(dateStr) {
-    const target = parseLocalDate(dateStr);
-    const now = new Date();
-    // 現在の年月より前であればキャッシュ可能（過去データは変動しない前提）
-    return (target.getFullYear() < now.getFullYear()) ||
-        (target.getFullYear() === now.getFullYear() && target.getMonth() < now.getMonth());
-}
-
-export async function getCacheSize() {
-    let size = 0;
-    let count = 0;
-    if (hasExtensionStorage()) {
-        const values = await chrome.storage.local.get(null);
-        for (const [key, value] of Object.entries(values)) {
-            if (!isDataCacheKey(key)) continue;
-            size += String(value ?? '').length;
-            count++;
-        }
-    }
-    clearLegacyDataCache();
-    return { size: (size / 1024).toFixed(1), count };
-}
-
-export async function clearCache() {
-    let removed = 0;
-    if (hasExtensionStorage()) {
-        const values = await chrome.storage.local.get(null);
-        const keysToRemove = Object.keys(values).filter(isDataCacheKey);
-        if (keysToRemove.length > 0) {
-            await chrome.storage.local.remove(keysToRemove);
-        }
-        removed += keysToRemove.length;
-    }
-    removed += clearLegacyDataCache();
-    return removed;
-}
-
-function isDataCacheKey(key) {
-    return key.startsWith('mf_cache_') || key.startsWith('mf_daily_');
-}
-
-function hasExtensionStorage() {
-    return typeof chrome !== 'undefined' && Boolean(chrome.storage?.local);
-}
-
-function clearLegacyDataCache() {
-    const keysToRemove = [];
-    try {
-        for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key && isDataCacheKey(key)) {
-                keysToRemove.push(key);
+export function createAssetCache(storage = getStorage(), now = () => new Date()) {
+    return {
+        async get(month) {
+            if (month >= today(now()).slice(0, 7)) return null;
+            const key = PREFIX + month;
+            const saved = (await storage.get(key))[key];
+            if (typeof saved?.csv === 'string') return saved;
+            // Reuse older caches without deleting the user's existing data.
+            const oldKey = `mf_cache_${monthEnd(month)}`;
+            const legacy = (await storage.get(oldKey))[oldKey];
+            if (typeof legacy === 'string') return { csv: legacy, fetchedAt: null };
+            const [year, number] = month.split('-').map(Number);
+            const dailyKey = `mf_daily_${year}_${number}`;
+            const daily = (await storage.get(dailyKey))[dailyKey];
+            if (typeof daily === 'string') {
+                try {
+                    const data = JSON.parse(daily);
+                    if (Array.isArray(data.headers) && Array.isArray(data.rows)) return { csv: generateCSV([data.headers, ...data.rows]), fetchedAt: null };
+                } catch { /* Malformed cache entries are refreshed normally. */ }
             }
+            return null;
+        },
+        async set(month, csv, fetchedAt) {
+            if (month < today(now()).slice(0, 7)) await storage.set({ [PREFIX + month]: { csv, fetchedAt } });
         }
-        keysToRemove.forEach(key => localStorage.removeItem(key));
-    } catch {
-        return 0;
-    }
-    return keysToRemove.length;
+    };
 }
 
-function parseLocalDate(dateString) {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString || '');
-    if (match) {
-        const [, year, month, day] = match;
-        return new Date(Number(year), Number(month) - 1, Number(day));
-    }
-    return new Date(dateString);
+export async function getCacheSize(storage = getStorage()) {
+    const values = await storage.get(null);
+    const keys = Object.keys(values).filter(isCacheKey);
+    const bytes = storage.getBytesInUse ? await storage.getBytesInUse(keys)
+        : new TextEncoder().encode(JSON.stringify(Object.fromEntries(keys.map(key => [key, values[key]])))).length;
+    return { count: keys.length, size: (bytes / 1024).toFixed(1) };
+}
+
+export async function clearCache(storage = getStorage()) {
+    const values = await storage.get(null);
+    const keys = Object.keys(values).filter(isCacheKey);
+    if (keys.length) await storage.remove(keys);
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const key = localStorage.key(i);
+            if (isCacheKey(key)) localStorage.removeItem(key);
+        }
+    } catch { /* Site storage can be unavailable. */ }
+    return keys.length;
 }

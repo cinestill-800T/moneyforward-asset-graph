@@ -110,6 +110,7 @@ TBD
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
+| 2.9.0 | 2026-10-09 | Refactored asset processing, cache, state, rendering, and zoom. Refreshed UI; daily-based moving averages (10/20/30/90 days); existing graph periods retained. | Draft |
 | 2.8.1 | 2026-06-12 | Rebuilt the Chrome Web Store package with a version greater than the published 2.8.0 release. Includes vertical grid toggle and horizontal drag zoom for graph ranges. | Draft |
 | 2.8.0 | 2026-06-12 | Added vertical grid toggle and horizontal drag zoom for graph ranges. | Published |
 

@@ -1,179 +1,62 @@
-import { COLOR_PRESETS, currentTheme, saveTheme, isDarkMode, saveDarkMode } from '../core/config.js';
+import { COLOR_PRESETS, settingsStore, applySettings } from '../core/config.js';
 import { getCacheSize, clearCache } from '../api/cache.js';
+import { escapeHTML as e, icon, trapFocus } from './shared.js';
 
-// --- 設定モーダル ---
-export async function showSettingsModal(onThemeChanged) {
-    const existing = document.getElementById('mf-settings-modal');
-    if (existing) existing.remove();
-
-    const modal = document.createElement('div');
-    modal.id = 'mf-settings-modal';
-    modal.className = 'mf-modal-overlay';
-
-    // プリセット選択肢のHTML生成
-    const presetOptions = COLOR_PRESETS.map((preset, index) =>
-        `<option value="${index}">${preset.name}</option>`
-    ).join('');
-
-    // キャッシュ情報の取得
-    const cacheInfo = await getCacheSize();
-
-    // 現在のテーマに一致するプリセットを探す
-    const currentPresetIndex = COLOR_PRESETS.findIndex(preset =>
-        preset.colors[0] === currentTheme.color1 &&
-        preset.colors[1] === currentTheme.color2 &&
-        preset.colors[2] === currentTheme.color3 &&
-        preset.colors[3] === currentTheme.color4
-    );
-
-    modal.innerHTML = `
-        <div class="mf-modal-content mf-settings-content">
-            <div class="mf-modal-header">
-                <div class="mf-modal-title">設定</div>
-                <button class="mf-modal-btn mf-modal-btn-close mf-icon-button" id="mf-settings-close" aria-label="設定を閉じる">×</button>
-            </div>
-            <div class="mf-modal-body">
-                <div class="mf-settings-section">
-                    <label class="mf-label">テーマカラー</label>
-                    <div class="mf-help-text">お好みのカラーテーマを選択してください</div>
-                    <select id="mf-preset-select" class="mf-select">
-                        ${presetOptions}
-                    </select>
-                    <div id="mf-theme-preview" class="mf-theme-preview">
-                        <div style="flex:1; background:${currentTheme.color1};"></div>
-                        <div style="flex:1; background:${currentTheme.color2};"></div>
-                        <div style="flex:1; background:${currentTheme.color3};"></div>
-                        <div style="flex:1; background:${currentTheme.color4};"></div>
-                    </div>
-                </div>
-
-                <div class="mf-settings-section">
-                    <label class="mf-label">ダークモード</label>
-                    <div class="mf-settings-row">
-                        <div class="mf-help-text">
-                            グラフ画面を暗い配色で表示します
-                        </div>
-                        <label class="mf-toggle-switch">
-                            <input type="checkbox" id="mf-dark-mode-toggle" ${isDarkMode ? 'checked' : ''}>
-                            <span class="mf-toggle-slider"></span>
-                        </label>
-                    </div>
-                </div>
-
-                <div class="mf-settings-section">
-                    <label class="mf-label">データキャッシュ</label>
-                    <div class="mf-settings-row mf-cache-row">
-                        <div class="mf-help-text">
-                            過去のデータをブラウザに保存し、<br>次回の読み込みを高速化します。
-                        </div>
-                        <div class="mf-cache-meta">
-                            <span id="mf-cache-count">${cacheInfo.count}</span>ファイル<br>
-                            <span id="mf-cache-size">${cacheInfo.size}</span> KB
-                        </div>
-                    </div>
-                    <button id="mf-clear-cache" class="mf-btn mf-btn-secondary mf-danger-action">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:5px;">
-                            <path d="M3 6h18"></path>
-                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                        </svg>
-                        キャッシュをすべて削除
-                    </button>
-                </div>
-            </div>
-            <div class="mf-modal-footer">
-                <button class="mf-modal-btn mf-modal-btn-primary" id="mf-settings-save">保存して適用</button>
-            </div>
-        </div>
-    `;
-    document.body.appendChild(modal);
-
-    // 現在のテーマに合うプリセットを選択状態にする
-    const presetSelect = document.getElementById('mf-preset-select');
-    if (currentPresetIndex >= 0) {
-        presetSelect.value = currentPresetIndex;
-    } else {
-        presetSelect.selectedIndex = 0; // デフォルト
+let disposeCurrent;
+export function showSettingsModal() {
+    disposeCurrent?.();
+    const previousFocus = document.activeElement;
+    const root = document.createElement('div');
+    root.className = 'mf-app mf-overlay mf-settings-overlay';
+    const current = settingsStore.get();
+    const currentIndex = COLOR_PRESETS.findIndex(preset => preset.colors.every((color, index) => color === current.theme[`color${index + 1}`]));
+    root.innerHTML = `<section class="mf-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="mf-settings-title">
+      <header class="mf-header"><h2 id="mf-settings-title">テーマと設定</h2><button type="button" id="mf-settings-close" class="mf-icon-button" aria-label="設定を閉じる">${icon('close')}</button></header>
+      <div class="mf-settings-content"><label class="mf-setting-row">カラーテーマ<select id="mf-theme-preset-select">${currentIndex < 0 ? '<option value="custom">現在のテーマ</option>' : ''}${COLOR_PRESETS.map((preset, index) => `<option value="${index}">${e(preset.name)}</option>`).join('')}</select></label>
+      <div class="mf-theme-preview">${[1, 2, 3, 4].map(index => `<span style="background:var(--mf-accent-${index})"></span>`).join('')}</div>
+      <label class="mf-setting-row">ダークモード<input id="mf-dark-mode-toggle" type="checkbox" ${current.dark ? 'checked' : ''}></label>
+      <div class="mf-cache-section"><h3>データキャッシュ</h3><p id="mf-cache-info">確認中…</p><p class="mf-hint">過去の取得データを削除します。テーマ設定は残ります。</p><button type="button" id="mf-clear-cache">キャッシュをすべて削除</button></div>
+      <p id="mf-settings-status" role="status" aria-live="polite"></p><button type="button" id="mf-settings-save" class="mf-primary">設定を保存</button><a class="mf-support" href="https://www.buymeacoffee.com/cinestill_800t" target="_blank" rel="noopener noreferrer">開発者を支援</a></div></section>`;
+    document.body.appendChild(root);
+    const $ = selector => root.querySelector(selector);
+    $('#mf-theme-preset-select').value = currentIndex < 0 ? 'custom' : String(currentIndex);
+    const listener = new AbortController();
+    let armed = false, timer, closed = false;
+    function selection() {
+        const preset = COLOR_PRESETS[Number($('#mf-theme-preset-select').value)];
+        return { dark: $('#mf-dark-mode-toggle').checked, theme: preset ? Object.fromEntries(preset.colors.map((color, index) => [`color${index + 1}`, color])) : current.theme };
     }
-
-    // イベント設定
-    const closeModal = () => modal.remove();
-    document.getElementById('mf-settings-close').addEventListener('click', closeModal);
-
-    // プリセット選択時にプレビュー更新
-    let selectedTheme = null;
-    presetSelect.addEventListener('change', (e) => {
-        const index = parseInt(e.target.value, 10);
-        if (!isNaN(index) && COLOR_PRESETS[index]) {
-            const preset = COLOR_PRESETS[index];
-            selectedTheme = {
-                color1: preset.colors[0],
-                color2: preset.colors[1],
-                color3: preset.colors[2],
-                color4: preset.colors[3]
-            };
-            // プレビュー更新
-            const preview = document.getElementById('mf-theme-preview');
-            preview.innerHTML = `
-                <div style="flex:1; background:${selectedTheme.color1};"></div>
-                <div style="flex:1; background:${selectedTheme.color2};"></div>
-                <div style="flex:1; background:${selectedTheme.color3};"></div>
-                <div style="flex:1; background:${selectedTheme.color4};"></div>
-            `;
-        }
-    });
-
-    // ダークモードトグル (即時反映)
-    document.getElementById('mf-dark-mode-toggle').addEventListener('change', (e) => {
-        saveDarkMode(e.target.checked);
-    });
-
-    // キャッシュ削除
-    let cacheClearArmed = false;
-    let cacheClearTimer = null;
-    const clearCacheButton = document.getElementById('mf-clear-cache');
-    clearCacheButton.addEventListener('click', async () => {
-        if (!cacheClearArmed) {
-            cacheClearArmed = true;
-            clearCacheButton.textContent = 'もう一度押すと削除します';
-            clearCacheTimer = setTimeout(() => {
-                cacheClearArmed = false;
-                clearCacheButton.textContent = 'キャッシュをすべて削除';
-            }, 3000);
+    applySettings(root, current);
+    root.addEventListener('change', () => applySettings(root, selection()), { signal: listener.signal });
+    function close() {
+        if (closed) return;
+        closed = true; clearTimeout(timer); listener.abort(); root.remove(); disposeCurrent = null;
+        if (previousFocus?.isConnected) previousFocus.focus();
+    }
+    disposeCurrent = close;
+    $('#mf-settings-close').addEventListener('click', close, { signal: listener.signal });
+    root.addEventListener('keydown', event => { trapFocus(root, event); if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }, { signal: listener.signal });
+    async function updateSize() {
+        try { const result = await getCacheSize(); if (!closed) $('#mf-cache-info').textContent = `${result.count}件・${result.size} KB`; }
+        catch { if (!closed) $('#mf-cache-info').textContent = 'キャッシュ情報を取得できませんでした'; }
+    }
+    $('#mf-clear-cache').addEventListener('click', async () => {
+        const button = $('#mf-clear-cache');
+        if (!armed) {
+            armed = true; button.textContent = 'もう一度押すと削除します';
+            timer = setTimeout(() => { armed = false; button.textContent = 'キャッシュをすべて削除'; }, 4000);
             return;
         }
-
-        if (cacheClearTimer) clearTimeout(cacheClearTimer);
-        const count = await clearCache();
-        cacheClearArmed = false;
-        clearCacheButton.textContent = `${count}件のキャッシュを削除しました`;
-        document.getElementById('mf-cache-count').textContent = '0';
-        document.getElementById('mf-cache-size').textContent = '0.0';
-
-        setTimeout(() => {
-            clearCacheButton.textContent = 'キャッシュをすべて削除';
-        }, 1800);
-    });
-
-    // 保存
-    document.getElementById('mf-settings-save').addEventListener('click', () => {
-        if (selectedTheme) {
-            saveTheme(selectedTheme);
-        } else {
-            // 選択がなければ現在選択されているプリセットを適用
-            const index = parseInt(presetSelect.value, 10);
-            if (!isNaN(index) && COLOR_PRESETS[index]) {
-                const preset = COLOR_PRESETS[index];
-                saveTheme({
-                    color1: preset.colors[0],
-                    color2: preset.colors[1],
-                    color3: preset.colors[2],
-                    color4: preset.colors[3]
-                });
-            }
-        }
-        closeModal();
-
-        // コールバック (グラフ再描画など)
-        if (typeof onThemeChanged === 'function') onThemeChanged();
-    });
+        clearTimeout(timer); armed = false; button.disabled = true;
+        try { const count = await clearCache(); if (!closed) $('#mf-settings-status').textContent = `${count}件のキャッシュを削除しました`; await updateSize(); }
+        catch { if (!closed) $('#mf-settings-status').textContent = 'キャッシュを削除できませんでした'; }
+        finally { button.disabled = false; button.textContent = 'キャッシュをすべて削除'; }
+    }, { signal: listener.signal });
+    $('#mf-settings-save').addEventListener('click', async () => {
+        const button = $('#mf-settings-save'); button.disabled = true;
+        try { await settingsStore.save(selection()); close(); }
+        catch { if (!closed) { $('#mf-settings-status').textContent = '設定を保存できませんでした。再試行してください。'; button.disabled = false; } }
+    }, { signal: listener.signal });
+    $('#mf-settings-close').focus();
+    void updateSize();
 }
