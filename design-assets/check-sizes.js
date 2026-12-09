@@ -1,15 +1,22 @@
+const assert = require('node:assert/strict');
 const sharp = require('sharp');
-const path = require('path');
-const fs = require('fs');
-
-const outDir = path.join(__dirname, 'out');
-
-async function checkSizes() {
-    const files = fs.readdirSync(outDir).filter(f => f.endsWith('.png'));
-    for (const file of files) {
-        const metadata = await sharp(path.join(outDir, file)).metadata();
-        console.log(`${file}: ${metadata.width}x${metadata.height}`);
-    }
-}
-
-checkSizes().catch(console.error);
+const path = require('node:path');
+const out = path.resolve(__dirname, '../release/store-assets');
+const assets = [
+  ['store-icon-128.png', 128, 128, true],
+  ['screenshot-01-monthly.png', 1280, 800, false],
+  ['screenshot-02-breakdown.png', 1280, 800, false],
+  ['screenshot-03-change.png', 1280, 800, false],
+  ['screenshot-04-daily.png', 1280, 800, false],
+  ['screenshot-05-light-export.png', 1280, 800, false],
+  ['promo-small-440x280.png', 440, 280, false],
+  ['promo-marquee-1400x560.png', 1400, 560, false]
+];
+(async () => {
+  for (const [name, width, height, alpha] of assets) {
+    const metadata = await sharp(path.join(out, name)).metadata();
+    assert.equal(metadata.width, width, name); assert.equal(metadata.height, height, name);
+    assert.equal(metadata.hasAlpha, alpha, name); assert.equal(metadata.format, 'png', name);
+    console.log(`${name}: ${width}x${height}, ${alpha ? 'RGBA' : 'RGB'}`);
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

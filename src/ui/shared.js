@@ -5,13 +5,13 @@ export const signedCurrency = value => value == null ? '—' : `${value > 0 ? '+
 export const percent = value => value == null ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(1)}%`;
 
 const paths = {
-    chart: '<path d="M3 3v18h18M5 16l5-6 4 3 7-9M17 4h4v4"/>',
-    refresh: '<path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 2M18 18A8 8 0 0 1 5 16"/>',
-    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
-    close: '<path d="m6 6 12 12M6 18 18 6"/>',
-    chevron: '<path d="m5 9 7 7 7-7"/>',
-    settings: '<path d="M4 7h16M4 17h16M8 4v6M16 14v6"/>',
-    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>'
+    chart: '<path d="m3.5 18 5.8-7 4.8 3.6L20.5 6"/><circle cx="20.5" cy="6" r="1" fill="currentColor" stroke="none"/>',
+    refresh: '<path d="M20 4.5v5h-5M4 19.5v-5h5M19.3 9.3a7.5 7.5 0 0 0-12.8-3M4.7 14.7a7.5 7.5 0 0 0 12.8 3"/>',
+    download: '<path d="M12 3.5v11m-4-4 4 4 4-4M4.5 16v3a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3"/>',
+    close: '<path d="m6.5 6.5 11 11m-11 0 11-11"/>',
+    chevron: '<path d="m6 9 6 6 6-6"/>',
+    settings: '<path d="M3.5 7h5m4 0h8M3.5 17h10m4 0h3M9 4.5v5m8 5v5"/>',
+    sun: '<circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v2m0 15v2M2.5 12h2m15 0h2M5.3 5.3l1.4 1.4m10.6 10.6 1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'
 };
 export const icon = name => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.chart}</svg>`;
 

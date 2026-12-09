@@ -14,6 +14,7 @@ description: Repository rules for MoneyForward Asset Graph work.
 - If build tooling changes, update this skill and `README.md` in the same change.
 - Build scripts resolve the repository root from their own location and validate manifest assets before replacing a build. They require Bash, Python 3, and zip for release builds.
 - Keep `manifest.json` as the single runtime version source; `src/core/config.js` reads it through `chrome.runtime.getManifest()`.
+- Store images are generated from the debug build with `node design-assets/generate.js` into `release/store-assets/`. Use synthetic data only. Validate dimensions and alpha with `node design-assets/check-sizes.js`, inspect the images, and rebuild release afterward because generation refreshes the package's 128px icon.
 - Verify data and state changes with `TZ=Asia/Tokyo node --test --test-isolation=none tests/*.test.mjs`; verify UI changes with the debug build and `node tests/browser-smoke.cjs` when Chromium and `design-assets` dependencies are available. The browser test uses synthetic data and a storage adapter, not live MoneyForward or native extension installation.
 
 ## Writing Style

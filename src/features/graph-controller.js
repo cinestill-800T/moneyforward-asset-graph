@@ -1,9 +1,10 @@
 import { assetRepository } from '../api/client.js';
 import { EXTENSION_VERSION, settingsStore, applySettings } from '../core/config.js';
-import { selectRecords, movingAverage, forecast, exportCSV } from '../domain/assets.js';
+import { selectRecords, mergeRecords, movingAverage, exportCSV } from '../domain/assets.js';
 import { today } from '../domain/dates.js';
 import { createGraphState, reduceGraphState, resolveRange } from './graph-state.js';
 import { createGraphView } from '../ui/graph-view.js';
+import { createGraphImage } from '../ui/graph-image.js';
 import { showSettingsModal } from '../ui/modal.js';
 import { createChartRenderer } from './chart-renderer.js';
 import { createChartZoom } from './chart-zoom.js';
@@ -13,7 +14,7 @@ export function showGraphModal() {
     disposeCurrent?.();
     let state = createGraphState(), request, generation = 0, closed = false;
     let data = { headers: [], records: [], failures: [] };
-    let model = { records: [], averages: [], projections: [], range: resolveRange(state) };
+    let model = { records: [], averages: [], range: resolveRange(state) };
     let status = { loading: false, message: '' };
     const view = createGraphView({ state, version: EXTENSION_VERSION, onAction });
     const renderer = createChartRenderer(view.canvas);
@@ -22,9 +23,14 @@ export function showGraphModal() {
     const unsubscribe = settingsStore.subscribe(settings => { applySettings(view.root, settings); draw(); });
     function derive() {
         const range = resolveRange(state);
-        const records = selectRecords(data.records, range, state.granularity, state.extraction);
-        model = { range, records, averages: state.maDays ? movingAverage(data.records, records, state.maDays, data.failures.map(failure => failure.month)) : [],
-            projections: state.prediction ? forecast(records) : [] };
+        const yearToDate = state.granularity === 'monthly' && state.period.kind === 'relative' && state.period.years === 'ytd';
+        let records = selectRecords(data.records, range, state.granularity, state.extraction);
+        if (yearToDate && state.extraction !== 'all') {
+            const opening = data.records.find(record => record.date === range.start);
+            const latest = data.records.findLast(record => record.date >= range.start && record.date <= range.end);
+            records = mergeRecords(records, [opening, latest].filter(Boolean));
+        }
+        model = { range, records, yearToDate, averages: state.maDays ? movingAverage(data.records, records, state.maDays, data.failures.map(failure => failure.month)) : [] };
     }
     function draw() {
         if (closed) return;
@@ -48,7 +54,7 @@ export function showGraphModal() {
         data = { headers: [], records: [], failures: [] };
         try { derive(); }
         catch (error) {
-            model = { records: [], averages: [], projections: [], range: null };
+            model = { records: [], averages: [], range: null };
             status = { error: true, message: error.message }; draw(); return;
         }
         status = { loading: true, message: 'データを取得中…' }; draw();
@@ -81,9 +87,7 @@ export function showGraphModal() {
                 await navigator.clipboard.writeText(csv);
                 if (!closed) view.notice('CSVをコピーしました');
             } else {
-                const canvas = document.createElement('canvas'); canvas.width = view.canvas.width; canvas.height = view.canvas.height;
-                const context = canvas.getContext('2d');
-                context.fillStyle = settingsStore.get().dark ? '#171c24' : '#ffffff'; context.fillRect(0, 0, canvas.width, canvas.height); context.drawImage(view.canvas, 0, 0);
+                const canvas = createGraphImage(view.canvas, view.overview);
                 const blob = new Promise((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('画像を作成できませんでした')), 'image/png'));
                 await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
                 if (!closed) view.notice('グラフ画像をコピーしました');
@@ -101,7 +105,7 @@ export function showGraphModal() {
         state = reduceGraphState(state, action);
         const needsLoad = ['period', 'periodKind', 'year', 'start', 'end', 'granularity', 'month'].includes(action.type) || state.maDays > previous.maDays;
         if (needsLoad) return void load();
-        if (['mode', 'extraction', 'prediction'].includes(action.type)) zoom.reset();
+        if (['mode', 'extraction'].includes(action.type)) zoom.reset();
         try { derive(); draw(); } catch (error) { view.notice(error.message, true); }
     }
     void load();

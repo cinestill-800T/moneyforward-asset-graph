@@ -1,6 +1,6 @@
-# MoneyForward Asset Graph
+# 資産推移グラフ for マネーフォワード ME
 
-[![Version](https://img.shields.io/badge/version-2.9.0-2563eb)](manifest.json)
+[![Version](https://img.shields.io/badge/version-2.10.0-2563eb)](manifest.json)
 [![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-16a34a)](manifest.json)
 [![Chrome](https://img.shields.io/badge/Browser-Google%20Chrome-4285f4)](https://www.google.com/chrome/)
 [![Privacy](https://img.shields.io/badge/privacy-local%20only-0f766e)](PRIVACY_POLICY.md)
@@ -12,7 +12,7 @@
 
 ## 現在のバージョン
 
-- Extension version: `2.9.0`
+- Extension version: `2.10.0`
 - Manifest: `Manifest V3`
 - 対象ページ: `https://moneyforward.com/bs/history*`
 - 利用権限: `storage`
@@ -25,8 +25,9 @@
 - 前回との差分を増減グラフで表示
 - 縦グリッドの表示切り替え
 - 期間指定、年指定、日付抽出、月末抽出に対応
+- グラフのポイント付近に金額を表示し、ホバーで日付と正確な円金額を確認
 - 日次データと月次データの切り替え
-- 移動平均、サマリー表示、未来予測表示
+- 移動平均、サマリー表示
 - グラフデータのCSV保存、CSVコピー、画像コピー
 - 複数テーマによる表示切り替え
 - 取得データの一時キャッシュによる再表示の高速化
@@ -39,9 +40,15 @@
 
 ## インストール
 
+[Chrome Web Storeでインストール](https://chromewebstore.google.com/detail/idkhohlhofpiileljlfmhcbnbeojjibi)
+
+旧名称は「MoneyForward Asset Graph」です。不具合やご要望は[サポートページ](https://github.com/cinestill-800T/moneyforward-asset-graph/issues)へお寄せください。資産額・口座情報などの個人情報は記載しないでください。
+
 ### Chrome Web Store 掲載準備
 
-Chrome Web Store への掲載準備情報は [CHROMEWEBSTORE.md](CHROMEWEBSTORE.md) にまとめています。ストア掲載前または審査中の場合は、次の開発用ビルドを読み込んで利用できます。
+Chrome Web Store の掲載情報・審査状況は [CHROMEWEBSTORE.md](CHROMEWEBSTORE.md) にまとめています。開発中の版は、次の手順で読み込めます。
+
+ストア画像はデバッグビルド後に `node design-assets/generate.js` で生成し、`node design-assets/check-sizes.js` で確認します。出力先は `release/store-assets/` です。現在のUIを架空データで撮影し、実サービスや個人のブラウザプロファイルには接続しません。生成時にパッケージ用の128pxアイコンも更新するため、その後にリリースビルドを作成してください。
 
 ### 開発用ビルドを読み込む
 
@@ -78,33 +85,41 @@ ZIPには拡張機能として必要なファイルのみを含め、`.DS_Store`
 2. 画面上に追加される「グラフを表示」ボタンをクリックします。
 3. 表示期間、抽出条件、グラフ形式を選びます。条件に応じて自動的に表示を更新します。
 4. 「更新」でキャッシュを含めて取得し直します。
-5. 必要に応じてCSV保存、CSVコピー、画像コピーを実行します。
+5. 「エクスポート」からCSVを保存・コピーできます。「画像コピー」を選ぶと、資産総額、期間中の増減額と増減率、対象期間（期間名・開始日・終了日）がグラフの上に入ります。期間や抽出日の選択欄は画像に含まれません。
 
 グラフ上をドラッグすると一時的に拡大表示できます。ズーム解除で元の期間表示に戻り、CSVやサマリーには影響しません。
 
-表示期間は「1年・3年・5年・10年・全期間」を維持し、初期値は10年です。全期間は従来通り最大20年です。指定年・任意期間は「詳細設定」から選べます。
+表示期間は「今年・1年・3年・5年・10年・全期間」から選べます。初期値は10年で、全期間は最大20年です。指定年や任意の期間は「詳細設定」から選べます。
+
+「今年」を選ぶと、1月1日から今日までの資産推移を確認できます。グラフには抽出日で選んだ点に加え、1月1日と最新の記録を表示します。「期間中の増減」に表示する増減額と増減率は、1月1日の資産額が基準です。今日の記録がまだなければ、最新の記録日とその日までの増減を表示します。1月1日の記録がなければ、増減欄は「—」になります。
+
+「抽出日」は常時表示され、初期値は当日の日です。「15日」なら各月の15日の資産額を比較できます。1〜31日、全日、月末から選択でき、存在しない日は補完しません。日次表示では対象月の全日を表示し、月次に戻すと選択した抽出日を引き継ぎます。
+
+各ポイント付近には万・億単位の金額を表示します。点が多い場合はラベルを間引き、ズーム時には表示範囲に応じて描き直します。ポイントにマウスを合わせると、日付と正確な円金額を確認できます。
 
 移動平均は「なし・10日・20日・1ヶ月・3ヶ月」から選択でき、初期状態では無効です。1ヶ月は30日、3ヶ月は90日として、表示日を含む直近の日次資産総額を平均します。月末・特定日の抽出前のデータを使うため、表示点の間隔を変えても計算期間は変わりません。欠損日は除外し、期間に満たない場合は取得済みデータで計算します。日次表示では必要な前月以前のデータも取得し、取得に失敗した月を含む区間の移動平均は非表示にして通知します。
 
 ## 開発計画と検証
 
+開発時の指示は [AGENTS.md](AGENTS.md)、引き継ぐ重要仕様は [重要仕様の記録](docs/important-requirements.md) を参照してください。新しい重要指示は記録と検証へ反映します。
+
 - [採用済みの最適化・リファクタリング計画](docs/refactoring-plan.md)
 - [実装したデザインとスクリーンショットの生成方法](docs/design-refresh.md)
 
-日付・CSV・移動平均・予測・期間・取得・キャッシュ・設定移行のテストは、Node.js 24で実行できます。
+日付・CSV・移動平均・期間・取得・キャッシュ・設定移行のテストは、Node.js 24で実行できます。
 
 ```bash
 TZ=Asia/Tokyo node --test --test-isolation=none tests/*.test.mjs
 ```
 
-LinuxのChromiumと `design-assets` の依存関係がある環境では、ビルド済みコードのブラウザ検証も実行できます。
+LinuxのChromiumまたはmacOSのGoogle Chromeと `design-assets` の依存関係がある環境では、ビルド済みコードのブラウザ検証も実行できます。別のブラウザ実行ファイルを使う場合は `MF_CHROME_PATH` を指定してください。
 
 ```bash
 scripts/build_extension.sh debug
 node tests/browser-smoke.cjs
 ```
 
-この検証は架空のCSVと保存領域を使い、期間の維持、移動平均の4期間、月をまたぐ計算、積み上げ・増減・予測、連続操作、取得中止、部分失敗、CSV、ズーム、テーマ、小さい画面での表示を確認します。`debug/design-desktop.png`、`debug/design-light.png`、`debug/design-mobile.png`に実画面を保存します。実際の拡張機能インストール、ログイン、MoneyForwardからの取得は別途確認が必要です。
+この検証は架空のCSVと保存領域を使い、期間の維持、抽出日の選択・保持、ポイントの金額描画・ホバー表示、移動平均の4期間、月をまたぐ計算、積み上げ・増減、連続操作、取得中止、部分失敗、CSV、ズーム、テーマ、小さい画面での表示を確認します。`debug/design-desktop.png`、`debug/design-light.png`、`debug/design-mobile.png`に実画面を保存します。実際の拡張機能インストール、ログイン、MoneyForwardからの取得は別途確認が必要です。
 
 ## プロジェクト構成
 

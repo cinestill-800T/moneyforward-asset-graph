@@ -5,22 +5,25 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { existsSync } = require('node:fs');
 const repo = path.resolve(__dirname, '..');
 const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'));
 
 (async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'moneyforward-smoke-'));
   const extension = path.join(repo, 'debug/moneyforward-asset-graph');
+  const manifest = JSON.parse(await fs.readFile(path.join(extension, 'manifest.json'), 'utf8'));
   let browser;
   const errors = [];
   const blocked = [];
   const requests = [];
   let failureMonth = null;
+  let omittedDate = null;
   const totalForDate = date => { const d = Date.parse(date) / 86400000; return Math.round(6000000 + (d - 18000) * 2600 + Math.sin(d / 35) * 175000 + Math.cos(d / 9) * 38000); };
   const expectedAverage = (date, days) => Math.round(Array.from({length: days}, (_, i) => totalForDate(new Date(Date.parse(date) - i * 86400000).toISOString().slice(0, 10))).reduce((a, b) => a + b, 0) / days);
   try {
     browser = await puppeteer.launch({
-      executablePath: '/usr/bin/chromium', headless: true, pipe: true,
+      executablePath: process.env.MF_CHROME_PATH || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless: true, pipe: true,
       userDataDir: path.join(temporary, 'profile'),
       env: {...process.env, XDG_CONFIG_HOME: temporary, XDG_CACHE_HOME: temporary},
       args: ['--no-sandbox', '--disable-dev-shm-usage'],
@@ -28,6 +31,19 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     });
     await browser.defaultBrowserContext().overridePermissions('https://moneyforward.com', ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
     const page = await browser.newPage();
+    await page.evaluateOnNewDocument(() => {
+      window.pointTexts = [];
+      const strokeText = CanvasRenderingContext2D.prototype.strokeText;
+      CanvasRenderingContext2D.prototype.strokeText = function(text, ...args) {
+        window.pointTexts.push(text);
+        return strokeText.call(this, text, ...args);
+      };
+      const fillText = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
+        if (window.copyTexts && !this.canvas.isConnected) window.copyTexts.push(text);
+        return fillText.call(this, text, ...args);
+      };
+    });
     page.setDefaultTimeout(15000);
     await page.emulateTimezone('Asia/Tokyo');
     page.on('pageerror', error => errors.push(error.message));
@@ -47,7 +63,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
           <script>
             const values = {};
             window.chrome ??= {};
-            chrome.runtime = {getURL: file => new URL('/__onboarding__/' + file, location.origin).href, getManifest: () => ({version:'2.9.0'})};
+            chrome.runtime = {getURL: file => new URL('/__onboarding__/' + file, location.origin).href, getManifest: () => (${JSON.stringify(manifest)})};
             chrome.storage = {local: {
               get: async key => key === null ? {...values} : {[key]: values[key]},
               set: async entries => Object.assign(values, entries),
@@ -75,7 +91,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
           return `${date.slice(0, 8)}${String(day).padStart(2, '0')},${total},${Math.round(total * .32)},${total - Math.round(total * .32)}`;
         });
         await new Promise(resolve => setTimeout(resolve, 30));
-        return void request.respond({status: 200, contentType: 'text/csv', body: 'Date,Total,Cash,Stocks\r\n' + rows.join('\r\n')});
+        return void request.respond({status: 200, contentType: 'text/csv', body: 'Date,Total,Cash,Stocks\r\n' + rows.filter(row => row.slice(0, 10) !== omittedDate).join('\r\n')});
       }
       if (url === 'https://moneyforward.com/favicon.ico') return void request.respond({status: 204});
       blocked.push(url);
@@ -90,10 +106,142 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
       const c = Chart.getChart('mf-chart');
       return {id: c.id, labels: c.data.labels, type: c.config.type, datasets: c.data.datasets.map(d => ({label: d.label, role: d.seriesType, data: d.data}))};
     });
+    const amountLabel = (value, difference = false) => {
+      const text = Math.abs(value) >= 100000000 ? (value / 100000000).toFixed(1) + '億'
+        : Math.abs(value) >= 10000 ? (value / 10000).toFixed(0) + '万' : value.toLocaleString('ja-JP');
+      return difference && value > 0 ? '+' + text : text;
+    };
+    const assertPointAmounts = async () => {
+      const viewport = await page.evaluate(() => {
+        window.pointTexts = [];
+        const c = Chart.getChart('mf-chart');
+        c.resize();
+        c.update('none');
+        return {first:Math.ceil(c.scales.x.min), last:Math.floor(c.scales.x.max)};
+      });
+      const chart = await graph();
+      const drawn = await page.evaluate(() => window.pointTexts);
+      for (const dataset of chart.datasets.filter(d => ['actual', 'category', 'difference'].includes(d.role))) {
+        const last = dataset.data.slice(viewport.first, viewport.last + 1).filter(Number.isFinite).at(-1);
+        assert.ok(drawn.includes(amountLabel(last, dataset.role === 'difference')), 'last visible point amount is drawn on the canvas');
+      }
+      await page.$eval('#mf-chart', el => el.scrollIntoView({block:'center'}));
+      const point = await page.evaluate(() => {
+        const c = Chart.getChart('mf-chart'), i = Math.floor((c.scales.x.min + c.scales.x.max) / 2);
+        const element = c.getDatasetMeta(0).data[i], r = c.canvas.getBoundingClientRect();
+        return {x:r.left+element.x, y:r.top+element.y, date:c.data.labels[i], amount:c.data.datasets[0].data[i]};
+      });
+      await page.mouse.move(0, 0);
+      await page.mouse.move(point.x, point.y);
+      await page.waitForFunction(() => Chart.getChart('mf-chart').tooltip.opacity > 0);
+      const tooltip = await page.evaluate(() => {
+        const t = Chart.getChart('mf-chart').tooltip;
+        return {title:t.title, lines:t.body.flatMap(body => body.lines)};
+      });
+      assert.deepEqual(tooltip.title, [point.date]);
+      const yen = (point.amount < 0 ? '−' : '') + '¥' + Math.abs(point.amount).toLocaleString('ja-JP');
+      assert.ok(tooltip.lines.some(line => line.includes(yen)), 'tooltip shows exact yen amount');
+      await page.mouse.move(0, 0);
+    };
+    const assertImageCopy = async (saveExample = false) => {
+      await page.evaluate(() => { window.copyTexts = []; });
+      await page.click('.mf-export summary'); await page.click('[data-action="copyImage"]');
+      await page.waitForFunction(() => document.querySelector('#mf-status').textContent === 'グラフ画像をコピーしました');
+      const image = await page.evaluate(async saveExample => {
+        const [item] = await navigator.clipboard.read();
+        const blob = await item.getType('image/png');
+        const bitmap = await createImageBitmap(blob);
+        const chart = document.querySelector('#mf-chart');
+        const headerHeight = bitmap.height - chart.height;
+        const canvas = document.createElement('canvas');
+        canvas.width = bitmap.width; canvas.height = bitmap.height;
+        const context = canvas.getContext('2d');
+        context.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const header = context.getImageData(0, 0, canvas.width, Math.max(1, headerHeight)).data;
+        const graphPixels = context.getImageData(0, headerHeight, chart.width, chart.height).data;
+        const original = chart.getContext('2d').getImageData(0, 0, chart.width, chart.height).data;
+        // Fully opaque chart pixels must survive compositing with the export background.
+        const copiedColors = new Uint32Array(graphPixels.buffer);
+        const originalColors = new Uint32Array(original.buffer);
+        const chartMatches = originalColors.some((_, i) => original[4 * i + 3] === 255)
+          && originalColors.every((color, i) => original[4 * i + 3] < 255 || color === copiedColors[i]);
+        const drawnText = window.copyTexts.join('');
+        window.copyTexts = null;
+        return {
+          headerHeight, sameWidth: canvas.width === chart.width, chartMatches,
+          headerHasContent: header.some((value, i) => value !== header[i % 4]),
+          drawnText, expectedText: [...document.querySelectorAll('.mf-total .mf-eyebrow, #mf-total-value, .mf-change .mf-eyebrow, #mf-change-value, #mf-change-percent, #mf-change-note:not([hidden]), #mf-period-label, #mf-period-dates')].map(el => el.textContent),
+          png: saveExample ? Array.from(new Uint8Array(await blob.arrayBuffer())) : null
+        };
+      }, saveExample);
+      assert.ok(image.sameWidth && image.headerHeight > 0 && image.headerHasContent, 'PNG contains a visible header above the chart');
+      assert.ok(image.chartMatches, 'PNG preserves the displayed chart at its original resolution');
+      for (const text of image.expectedText) assert.ok(image.drawnText.includes(text), `PNG header includes ${text}`);
+      assert.doesNotMatch(image.drawnText, /抽出日|詳細設定|エクスポート|月末（最終データ）/);
+      if (saveExample) await fs.writeFile(path.join(repo, 'debug/graph-copy.png'), Buffer.from(image.png));
+    };
     await idle();
-    assert.deepEqual(await page.$$eval('[data-action="period"]', buttons => buttons.map(button => button.textContent)), ['1年', '3年', '5年', '10年', '全期間']);
+    assert.equal(await page.$eval('#mf-select-day', el => el.checkVisibility()), true, 'day selection is visible without advanced settings');
+    assert.equal(await page.$eval('#mf-select-day', el => el.value), await page.evaluate(() => String(new Date().getDate())), 'default extraction is today’s day');
+    assert.deepEqual(await page.$$eval('[data-action="period"]', buttons => buttons.map(button => button.textContent)), ['今年', '1年', '3年', '5年', '10年', '全期間']);
     assert.deepEqual(await page.$$eval('[data-action="ma"]', buttons => buttons.map(button => button.textContent)), ['なし', '10日', '20日', '1ヶ月', '3ヶ月']);
+    const { addDays } = await import('../src/domain/dates.js');
+    const { currency, signedCurrency, percent } = await import('../src/ui/shared.js');
+    const current = await page.evaluate(() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    });
+    const yearStart = `${current.slice(0, 4)}-01-01`;
+    const assertYearChange = async latestDate => {
+      const start = totalForDate(yearStart), latest = totalForDate(latestDate);
+      assert.equal(await page.$eval('#mf-total-value', el => el.textContent), currency(latest));
+      assert.equal(await page.$eval('#mf-change-value', el => el.textContent), signedCurrency(latest - start));
+      assert.equal(await page.$eval('#mf-change-percent', el => el.textContent), percent((latest - start) / start * 100));
+    };
+    await page.select('#mf-select-day', '7');
+    await click('period', 'ytd');
+    assert.equal(await page.$eval('[data-action="period"][data-value="ytd"]', el => el.getAttribute('aria-pressed')), 'true');
+    assert.equal(await page.$eval('#mf-period-label', el => el.textContent), '今年');
+    assert.equal(await page.$eval('#mf-period-dates', el => el.textContent), `${yearStart.replaceAll('-', '/')} — ${current.replaceAll('-', '/')}`);
+    const monthlyDates = Array.from({length: Number(current.slice(5, 7))}, (_, i) => `${current.slice(0, 4)}-${String(i + 1).padStart(2, '0')}-07`);
+    const yearDates = [...new Set([yearStart, ...monthlyDates.filter(date => date <= current), current])].sort();
+    assert.deepEqual((await graph()).labels, yearDates, 'year to date adds both endpoints while preserving selected monthly dates');
+    await assertYearChange(current);
+    assert.equal(await page.$eval('#mf-change-note', el => el.hidden), true);
+    await page.select('#mf-select-day', 'last');
+    await assertYearChange(current);
+    assert.equal((await graph()).labels[0], yearStart, 'month-end extraction retains the January 1 baseline');
+    await page.select('#mf-select-day', '7');
+    if (current !== yearStart) {
+      omittedDate = current;
+      await click('refresh');
+      const previousDay = addDays(current, -1);
+      assert.equal((await graph()).labels.at(-1), previousDay);
+      await assertYearChange(previousDay);
+      assert.ok((await page.$eval('#mf-change-note', el => el.textContent)).includes(previousDay.replaceAll('-', '/')));
+      omittedDate = yearStart;
+      await click('refresh');
+      assert.equal((await graph()).labels.includes(yearStart), false);
+      assert.equal(await page.$eval('#mf-change-value', el => el.textContent), '—');
+      assert.equal(await page.$eval('#mf-change-percent', el => el.textContent), '—');
+      assert.match(await page.$eval('#mf-change-note', el => el.textContent), /1月1日/);
+      await assertImageCopy();
+      omittedDate = null;
+      await click('refresh');
+      await assertYearChange(current);
+    }
     await click('period', '1');
+    assert.equal(await page.$eval('#mf-select-day', el => el.value), '7');
+    let extracted = await graph();
+    assert.ok(extracted.labels.length >= 11);
+    assert.ok(extracted.labels.every(date => date.endsWith('-07')), 'monthly observations use the selected day');
+    await assertPointAmounts();
+    await page.click('.mf-export summary'); await page.click('[data-action="copyData"]');
+    await page.waitForFunction(() => document.querySelector('#mf-status').textContent === 'CSVをコピーしました');
+    const selectedCSV = await page.evaluate(() => navigator.clipboard.readText());
+    const { parseCSV } = await import('../src/domain/csv.js');
+    assert.deepEqual(parseCSV(selectedCSV).slice(1).map(row => row[0]).sort(), extracted.labels, 'CSV uses the same selected days');
     await click('ma', '20');
     let result = await graph();
     assert.equal(result.datasets[1].data.at(-1), expectedAverage(result.labels.at(-1), 20));
@@ -102,6 +250,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await page.screenshot({path: path.join(repo, 'debug/design-desktop.png')});
     const id = result.id;
     await click('mode', 'stacked');
+    await assertPointAmounts();
     result = await graph();
     assert.equal(result.id, id, 'line chart reused');
     assert.equal(result.datasets.at(-1).data.at(-1), expectedAverage(result.labels.at(-1), 20));
@@ -110,6 +259,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await click('granularity', 'daily');
     await page.select('#mf-daily-year', '2024'); await idle();
     await click('monthNumber', '1');
+    await assertPointAmounts();
     for (const [value, label, days] of [['10', '10日', 10], ['20', '20日', 20], ['30', '1ヶ月', 30], ['90', '3ヶ月', 90]]) {
       await click('ma', value);
       result = await graph();
@@ -136,13 +286,12 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await page.click('.mf-export summary'); await page.click('[data-action="copyData"]');
     await page.waitForFunction(() => document.querySelector('#mf-status').textContent === 'CSVをコピーしました');
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), csv.slice(1));
-    await page.click('.mf-export summary'); await page.click('[data-action="copyImage"]');
-    await page.waitForFunction(() => document.querySelector('#mf-status').textContent === 'グラフ画像をコピーしました');
-    assert.equal(await page.evaluate(async () => (await navigator.clipboard.read())[0].types.includes('image/png')), true);
+    await assertImageCopy(true);
     assert.equal(csv.charCodeAt(0), 0xfeff); assert.equal(csv.trim().split('\n').length, 32); assert.ok(!csv.includes('2023-'));
     const rect = await page.evaluate(() => { const c = Chart.getChart('mf-chart'), r = c.canvas.getBoundingClientRect(); return {x:r.left+c.chartArea.left,y:r.top+c.chartArea.top+20,width:c.chartArea.right-c.chartArea.left}; });
     await page.mouse.move(rect.x + rect.width * .2, rect.y); await page.mouse.down(); await page.mouse.move(rect.x + rect.width * .7, rect.y, {steps: 8}); await page.mouse.up();
     assert.equal(await page.$eval('#mf-zoom-reset', b => b.hidden), false);
+    await assertPointAmounts();
     assert.equal(await download(), csv, 'zoom does not change exported observations');
     await click('summary');
     assert.equal(await page.$$eval('#mf-summary-table tbody tr', rows => rows.length), 1);
@@ -153,6 +302,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await page.evaluate(() => { document.querySelector('[data-action="monthNumber"][data-value="2"]').click(); document.querySelector('[data-action="monthNumber"][data-value="3"]').click(); });
     await idle(); result = await graph(); assert.equal(result.labels[0], '2024-03-01');
     await click('mode', 'difference'); assert.equal((await graph()).type, 'bar');
+    await assertPointAmounts();
     assert.equal(await page.$eval('[data-action="ma"][data-value="0"]', button => button.getAttribute('aria-pressed')), 'true');
     await click('ma', '20'); assert.equal((await graph()).type, 'line');
     // Failed preceding month leaves actuals visible and MA gaps explicit.
@@ -161,10 +311,22 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     assert.match(await page.$eval('#mf-status', element => element.textContent), /2024-02/);
     failureMonth = null; await click('refresh');
     await click('period', '1');
+    assert.equal(await page.$eval('#mf-select-day', el => el.value), '7', 'day selection survives daily mode and period changes');
     await click('advanced');
     await page.select('#mf-period-kind', 'year'); await idle();
     await page.select('#mf-select-year', '2024'); await idle();
     assert.equal((await graph()).labels.length, 12);
+    assert.deepEqual((await graph()).labels, Array.from({length:12}, (_, i) => `2024-${String(i + 1).padStart(2,'0')}-07`));
+    await assertImageCopy();
+    for (const day of ['1', '15', '28', '29', '30', '31']) {
+      await page.select('#mf-select-day', day); await idle();
+      const selected = await graph();
+      assert.ok(selected.labels.length > 0);
+      assert.ok(selected.labels.every(date => date.endsWith('-' + day.padStart(2,'0'))));
+      if (day === '29') assert.ok(selected.labels.includes('2024-02-29'));
+      if (day === '31') assert.equal(selected.labels.length, 7, 'missing 31st days are not replaced by month-end');
+    }
+    await page.select('#mf-select-day', '7'); await idle();
     await page.select('#mf-period-kind', 'range'); await idle();
     await page.evaluate(() => {
       const start = document.querySelector('#mf-input-start'), end = document.querySelector('#mf-input-end');
@@ -174,10 +336,16 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await page.select('#mf-select-day', 'all'); await idle();
     assert.deepEqual((await graph()).labels, ['2024-01-01','2024-01-02','2024-01-03']);
     assert.match(await page.$eval('#mf-status', element => element.textContent), /3件の実績/);
+    await assertImageCopy();
     await page.select('#mf-select-day', 'last'); await idle();
-    await click('period', '1'); await page.click('#mf-prediction'); await idle();
-    assert.equal((await graph()).datasets.filter(d => d.role === 'forecast').length, 3);
-    await page.click('#mf-prediction'); await idle(); await click('advanced');
+    await click('period', '1');
+    assert.equal(await page.$('#mf-prediction'), null, 'prediction control has been removed');
+    assert.equal(await page.$('#mf-forecast-note'), null, 'prediction note has been removed');
+    result = await graph();
+    assert.deepEqual(result.datasets.map(d => d.role), ['actual', 'average'], 'graph contains actuals and moving average only');
+    assert.equal(result.labels.at(-1), current, 'graph ends at the latest observation');
+    await assertPointAmounts();
+    await click('advanced');
     // Settings persist to Chrome storage and update the existing chart.
     const beforeTheme = (await graph()).id;
     await click('settings'); await page.click('#mf-dark-mode-toggle'); await page.click('#mf-settings-save');
@@ -185,13 +353,18 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     assert.equal((await graph()).id, beforeTheme);
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-action')), 'settings');
     assert.equal(await page.$eval('.mf-overlay', element => element.dataset.theme), 'light');
+    await assertPointAmounts();
     await page.screenshot({path:path.join(repo,'debug/design-light.png')});
+    await assertImageCopy();
     await click('settings'); await page.click('#mf-dark-mode-toggle'); await page.click('#mf-settings-save');
     await page.waitForSelector('.mf-settings-overlay', {hidden:true});
     await page.focus('#mf-modal-close'); await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.querySelector('.mf-dialog').contains(document.activeElement)), true);
     await page.setViewport({width:390,height:844});
+    await click('period', 'ytd');
+    await assertPointAmounts();
     await page.screenshot({path:path.join(repo,'debug/design-mobile.png')});
+    await assertImageCopy();
     assert.equal(await page.$eval('.mf-dialog', element => element.scrollWidth <= element.clientWidth + 1), true, 'mobile has no horizontal overflow');
     await page.setViewport({width:1440,height:1000});
     // Bad date order and empty valid data are distinct, with a usable recovery path.
@@ -208,7 +381,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await page.click('[data-action="close"]'); assert.equal(await page.evaluate(() => Object.keys(Chart.instances).length), 0);
     assert.deepEqual(blocked, []);
     assert.deepEqual(errors, []);
-    console.log('PASS: periods preserved, reusable charts, zoom/CSV, themes/mobile, range, predictions, cancel/close;  4 MA periods; month-end versus daily calculations; stacked labels; prior-year history; daily refresh; CSV scope; latest month selection; difference mode. Browser uses synthetic data and storage adapter.');
+    console.log('PASS: year-to-date ranges, balances and missing dates; visible day selection/default, exact-day extraction including leap day, point amount labels and exact yen tooltips, periods preserved, reusable charts, zoom/CSV, themes/mobile, range, prediction removal, cancel/close; 4 MA periods; month-end versus daily calculations; prior-year history; daily refresh; CSV scope; latest month selection; difference mode. Browser uses synthetic data and storage adapter.');
   } catch (error) {
     if (browser) { const pages = await browser.pages(); const page = pages.at(-1); console.error('Browser failure details:', await page.evaluate(() => document.querySelector('#mf-status')?.textContent), errors); }
     throw error;

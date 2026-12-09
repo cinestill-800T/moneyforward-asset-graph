@@ -1,5 +1,5 @@
 import { parseCSV, generateCSV } from './csv.js';
-import { normalizeDate, addDays, addMonths, dayNumber } from './dates.js';
+import { normalizeDate, addDays, addMonths } from './dates.js';
 
 /** @typedef {{date: string, total: number, categories: Object<string, number|null>, fields: Object<string,string>, raw: string[]}} AssetRecord */
 
@@ -78,24 +78,7 @@ export function movingAverage(source, displayed, days, failedMonths = []) {
     return result;
 }
 
-/** Reference projection based on balance CAGR, including deposits and withdrawals. */
-export function forecast(records, months = 60) {
-    if (records.length < 2) return [];
-    const first = records[0], last = records.at(-1);
-    const years = (dayNumber(last.date) - dayNumber(first.date)) / 365.25;
-    if (years <= 0 || first.total <= 0 || last.total < 0) return [];
-    const rate = (last.total / first.total) ** (1 / years) - 1;
-    if (!Number.isFinite(rate)) return [];
-    const spread = Math.abs(rate) * 0.5;
-    const scenarios = [['楽観', rate + spread], ['中立', rate], ['悲観', Math.max(-0.9999, rate - spread)]];
-    const result = scenarios.map(([label, growth]) => ({
-        label, growth,
-        points: Array.from({ length: months }, (_, i) => ({ date: addMonths(last.date, i + 1), total: Math.round(last.total * (1 + growth) ** ((i + 1) / 12)) }))
-    }));
-    return result.every(scenario => scenario.points.every(point => Number.isFinite(point.total))) ? result : [];
-}
-
-/** Export exactly the displayed real observations, newest first; never zoom/prediction points. */
+/** Export exactly the displayed observations, newest first; zoom never changes them. */
 export function exportRows(headers, records) {
     return [headers, ...[...records].reverse().map(record => headers.map((header, index) => {
         if (record.fields && Object.hasOwn(record.fields, header)) return record.fields[header];

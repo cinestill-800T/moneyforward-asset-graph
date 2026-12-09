@@ -24,17 +24,20 @@ export function createGraphView({ state: initial, version, onAction }) {
       <div class="mf-content">
         <section class="mf-overview" aria-label="資産サマリー">
           <div class="mf-total"><span class="mf-eyebrow">資産総額</span><strong id="mf-total-value">—</strong></div>
-          <div class="mf-change"><span class="mf-eyebrow">期間中の増減</span><div><strong id="mf-change-value">—</strong><span id="mf-change-percent" class="mf-change-badge">—</span></div></div>
+          <div class="mf-change"><span class="mf-eyebrow">期間中の増減</span><div><strong id="mf-change-value">—</strong><span id="mf-change-percent" class="mf-change-badge">—</span></div><span id="mf-change-note" class="mf-hint" hidden></span></div>
           <div class="mf-period-info"><span id="mf-period-label" class="mf-eyebrow">10年</span><span id="mf-period-dates">—</span></div>
         </section>
         <section class="mf-controls" aria-label="グラフの表示条件">
           <div class="mf-control-row">
-            <div class="mf-control-group"><span class="mf-control-label">期間</span><div class="mf-segments mf-periods" aria-label="表示期間">${buttons('period', PERIODS.map(period => [period.value, period.label]))}</div></div>
+            <div class="mf-control-group"><span class="mf-control-label">期間</span><div class="mf-segments mf-periods" role="group" aria-label="表示期間">${buttons('period', PERIODS.map(period => [period.value, period.label]))}</div></div>
             <div class="mf-control-group mf-control-right"><div class="mf-segments" aria-label="グラフ形式">${buttons('mode', [['total', '合計'], ['stacked', '内訳'], ['difference', '増減']])}</div><button type="button" data-action="advanced" id="mf-details-toggle" aria-expanded="false">${icon('settings')}詳細設定</button></div>
           </div>
           <div class="mf-control-row">
             <div class="mf-control-group mf-ma-group"><span class="mf-control-label">移動平均</span><div class="mf-segments mf-ma-periods" aria-label="移動平均の期間">${buttons('ma', MA_PERIODS.map(period => [period.days, period.label]))}</div><span class="mf-hint">1ヶ月＝30日・3ヶ月＝90日</span></div>
             <div class="mf-segments mf-control-right" aria-label="表示粒度">${buttons('granularity', [['daily', '日次'], ['monthly', '月次']])}</div>
+          </div>
+          <div class="mf-control-row">
+            <div class="mf-control-group"><label for="mf-select-day" class="mf-control-label">抽出日</label><select id="mf-select-day" data-field="extraction"><option value="all">全日</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}日</option>`).join('')}<option value="last">月末（最終データ）</option></select><span id="mf-extraction-hint" class="mf-hint">毎月の指定日の資産額を比較します</span></div>
           </div>
           <div id="mf-daily-nav" class="mf-daily-nav" hidden>
             <label>日次の対象年 <select id="mf-daily-year" aria-label="日次の対象年">${Array.from({ length: new Date().getFullYear() - 1999 }, (_, i) => new Date().getFullYear() - i).map(year => `<option>${year}</option>`).join('')}</select></label>
@@ -45,15 +48,13 @@ export function createGraphView({ state: initial, version, onAction }) {
               <label>表示期間 <select data-field="periodKind" id="mf-period-kind"><option value="relative">クイック期間</option><option value="year">指定年</option><option value="range">期間指定</option></select></label>
               <label id="mf-year-field" hidden>年 <select data-field="year" id="mf-select-year">${Array.from({ length: new Date().getFullYear() - 1999 }, (_, i) => new Date().getFullYear() - i).map(year => `<option>${year}</option>`).join('')}</select></label>
               <div id="mf-range-fields" class="mf-inline" hidden><label>開始日 <input type="date" id="mf-input-start" data-field="start" max="${today()}"></label><label>終了日 <input type="date" id="mf-input-end" data-field="end" max="${today()}"></label></div>
-              <label>月次の抽出 <select id="mf-select-day" data-field="extraction"><option value="last">月末（最終データ）</option><option value="all">全日</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}日</option>`).join('')}</select></label>
             </div>
-            <div class="mf-inline"><label><input type="checkbox" id="mf-grid" data-field="grid">縦グリッド</label><label><input type="checkbox" id="mf-prediction" data-field="prediction">未来予測（5年・3シナリオ）</label><span class="mf-hint">移動平均は日次データから計算。欠損日は除外し、取得失敗の期間は非表示。</span></div>
+            <div class="mf-inline"><label><input type="checkbox" id="mf-grid" data-field="grid">縦グリッド</label><span class="mf-hint">移動平均は日次データから計算。欠損日は除外し、取得失敗の期間は非表示。</span></div>
           </div>
         </section>
         <div class="mf-chart-toolbar"><div id="mf-chart-legend" class="mf-chart-legend"></div><div class="mf-inline"><span id="mf-zoom-state" class="mf-hint">ドラッグで拡大</span><button type="button" id="mf-zoom-reset" data-action="resetZoom" hidden>ズーム解除</button></div></div>
         <div class="mf-chart-stage"><canvas id="mf-chart" role="img" aria-label="資産推移グラフ"></canvas><div id="mf-zoom-selection" class="mf-zoom-selection" hidden></div><div id="mf-no-data" class="mf-empty">表示条件を選んでデータを読み込みます</div><div id="mf-loading" class="mf-loading" hidden>データを取得中…</div></div>
         <div id="mf-status" class="mf-status" role="status" aria-live="polite"></div>
-        <div id="mf-forecast-note" class="mf-hint" hidden>予測は過去の資産額からの参考推計です。入出金を含み、運用利回りを表すものではありません。</div>
         <section class="mf-summary-section"><div class="mf-summary-heading"><button type="button" data-action="summary" id="mf-summary-toggle" aria-expanded="false">${icon('chevron')}<strong>月次・年次サマリー</strong><span class="mf-hint">期間ごとの資産額と増減を確認</span></button><span id="mf-updated" class="mf-hint"></span></div>
           <div id="mf-summary" hidden><div class="mf-segments" aria-label="サマリーの集計単位">${buttons('summaryMode', [['monthly', '月次'], ['yearly', '年次']])}</div><div id="mf-summary-table"></div></div>
         </section>
@@ -114,17 +115,30 @@ export function createGraphView({ state: initial, version, onAction }) {
         $('#mf-input-end').value = state.period.end;
         $('#mf-select-day').value = state.extraction;
         $('#mf-select-day').disabled = state.granularity === 'daily';
+        const extractionHint = state.granularity === 'daily' ? '日次では対象月の全日を表示します'
+            : state.extraction === 'all' ? '指定期間の全日を表示します'
+                : state.extraction === 'last' ? '毎月の最終データを比較します' : `毎月${state.extraction}日の資産額を比較します`;
+        $('#mf-extraction-hint').textContent = model.yearToDate && state.extraction !== 'all'
+            ? `${extractionHint}。1月1日と最新の記録も表示します` : extractionHint;
         $('#mf-grid').checked = state.grid;
-        $('#mf-prediction').checked = state.prediction;
         $('#mf-loading').hidden = !loading;
         $('#mf-modal-fetch').disabled = loading;
         $('#mf-chart').setAttribute('aria-busy', String(loading));
         const records = model.records;
-        const { difference, percent: deltaPercent } = records.length > 1 ? changeBetween(records[0].total, records.at(-1).total) : { difference: null, percent: null };
-        $('#mf-total-value').textContent = currency(records.at(-1)?.total);
+        const first = records[0], latest = records.at(-1);
+        const canCompare = model.yearToDate ? first?.date === model.range.start : records.length > 1;
+        const { difference, percent: deltaPercent } = changeBetween(canCompare ? first.total : null, latest?.total);
+        $('#mf-total-value').textContent = currency(latest?.total);
         $('#mf-change-value').textContent = signedCurrency(difference);
         $('#mf-change-percent').textContent = percent(deltaPercent);
         $('.mf-change').classList.toggle('is-negative', difference < 0);
+        const changeNote = $('#mf-change-note');
+        changeNote.textContent = '';
+        if (model.yearToDate && !loading && latest) {
+            if (!canCompare) changeNote.textContent = '1月1日の記録がないため、増減を表示できません';
+            else if (latest.date !== model.range.end) changeNote.textContent = `最新の記録日 ${formatDisplayDate(latest.date)}`;
+        }
+        changeNote.hidden = !changeNote.textContent;
         $('#mf-period-label').textContent = state.granularity === 'daily' ? `${state.month.replace('-', '年')}月 日次`
             : state.period.kind === 'relative' ? PERIODS.find(period => period.value === state.period.years)?.label
                 : state.period.kind === 'year' ? `${state.period.year}年` : '指定期間';
@@ -133,7 +147,6 @@ export function createGraphView({ state: initial, version, onAction }) {
         $('#mf-no-data').textContent = error ? 'データを取得できませんでした。更新ボタンで再試行してください。' : 'この条件に一致するデータがありません';
         $('#mf-status').textContent = message;
         $('#mf-status').classList.toggle('is-error', error);
-        $('#mf-forecast-note').hidden = !state.prediction;
         $('#mf-chart').setAttribute('aria-label', `資産推移グラフ ${records.length}件。表示中の値はサマリーまたはCSVで確認できます。`);
         $('#mf-summary').hidden = !state.summary;
         $('#mf-summary-toggle').setAttribute('aria-expanded', String(state.summary));
@@ -144,7 +157,7 @@ export function createGraphView({ state: initial, version, onAction }) {
         }
     }
     return {
-        root, canvas: $('#mf-chart'), selection: $('#mf-zoom-selection'), render,
+        root, overview: $('.mf-overview'), canvas: $('#mf-chart'), selection: $('#mf-zoom-selection'), render,
         legend(items) { $('#mf-chart-legend').innerHTML = items.map(item => `<span><i style="--line-color:${e(item.color)}" class="${item.dashed ? 'is-dashed' : ''}"></i>${e(item.label)}</span>`).join(''); },
         zoom(active) { $('#mf-zoom-reset').hidden = !active; $('#mf-zoom-state').textContent = active ? '拡大中 · CSVとサマリーの対象範囲は変わりません' : 'ドラッグで拡大'; },
         notice(message, error = false) { $('#mf-status').textContent = message; $('#mf-status').classList.toggle('is-error', error); },
