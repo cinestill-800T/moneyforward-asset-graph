@@ -50,8 +50,10 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     page.on('console', message => {
       if (message.type() === 'error' && !(message.text().includes('503') && message.location().url?.includes('/bs/history/list/2024-02'))) errors.push({text: message.text(), location: message.location()});
     });
-    const cdp = await page.createCDPSession();
-    await cdp.send('Page.setDownloadBehavior', {behavior: 'allow', downloadPath: temporary});
+    const cdp = await browser.target().createCDPSession();
+    await cdp.send('Browser.setDownloadBehavior', {behavior: 'allow', downloadPath: temporary, eventsEnabled: true});
+    let downloadState;
+    cdp.on('Browser.downloadProgress', event => { downloadState = event.state; });
     await page.setRequestInterception(true);
     page.on('request', async request => {
       const url = request.url();
@@ -272,13 +274,14 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     assert.equal((await graph()).datasets[1].data[0], expectedAverage('2024-01-01', 90));
     const download = async () => {
       for (const file of await fs.readdir(temporary)) if (file.endsWith('.csv')) await fs.unlink(path.join(temporary, file));
+      downloadState = null;
       await page.click('.mf-export summary'); await page.click('[data-action="csv"]');
-      let downloaded;
       for (let attempt = 0; attempt < 100; attempt++) {
-        downloaded = (await fs.readdir(temporary)).find(file => file.endsWith('.csv'));
-        if (downloaded) break;
+        if (downloadState === 'completed' || downloadState === 'canceled') break;
         await new Promise(resolve => setTimeout(resolve, 50));
       }
+      assert.equal(downloadState, 'completed', 'CSV download finishes before reading the file');
+      const downloaded = (await fs.readdir(temporary)).find(file => file.endsWith('.csv'));
       assert.ok(downloaded);
       return fs.readFile(path.join(temporary, downloaded), 'utf8');
     };
@@ -286,7 +289,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await page.click('.mf-export summary'); await page.click('[data-action="copyData"]');
     await page.waitForFunction(() => document.querySelector('#mf-status').textContent === 'CSVをコピーしました');
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), csv.slice(1));
-    await assertImageCopy(true);
+    await assertImageCopy();
     assert.equal(csv.charCodeAt(0), 0xfeff); assert.equal(csv.trim().split('\n').length, 32); assert.ok(!csv.includes('2023-'));
     const rect = await page.evaluate(() => { const c = Chart.getChart('mf-chart'), r = c.canvas.getBoundingClientRect(); return {x:r.left+c.chartArea.left,y:r.top+c.chartArea.top+20,width:c.chartArea.right-c.chartArea.left}; });
     await page.mouse.move(rect.x + rect.width * .2, rect.y); await page.mouse.down(); await page.mouse.move(rect.x + rect.width * .7, rect.y, {steps: 8}); await page.mouse.up();
@@ -355,7 +358,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     assert.equal(await page.$eval('.mf-overlay', element => element.dataset.theme), 'light');
     await assertPointAmounts();
     await page.screenshot({path:path.join(repo,'debug/design-light.png')});
-    await assertImageCopy();
+    await assertImageCopy(true);
     await click('settings'); await page.click('#mf-dark-mode-toggle'); await page.click('#mf-settings-save');
     await page.waitForSelector('.mf-settings-overlay', {hidden:true});
     await page.focus('#mf-modal-close'); await page.keyboard.press('Tab');
