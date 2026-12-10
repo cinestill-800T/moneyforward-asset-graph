@@ -1,6 +1,6 @@
 # 資産推移グラフ for マネーフォワード ME
 
-[![Version](https://img.shields.io/badge/version-2.10.0-2563eb)](manifest.json)
+[![Version](https://img.shields.io/badge/version-2.10.1-2563eb)](manifest.json)
 [![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-16a34a)](manifest.json)
 [![Chrome](https://img.shields.io/badge/Browser-Google%20Chrome-4285f4)](https://www.google.com/chrome/)
 [![Privacy](https://img.shields.io/badge/privacy-local%20only-0f766e)](PRIVACY_POLICY.md)
@@ -12,7 +12,7 @@
 
 ## 現在のバージョン
 
-- Extension version: `2.10.0`
+- Extension version: `2.10.1`
 - Manifest: `Manifest V3`
 - 対象ページ: `https://moneyforward.com/bs/history*`
 - 利用権限: `storage`
@@ -85,7 +85,7 @@ ZIPには拡張機能として必要なファイルのみを含め、`.DS_Store`
 2. 画面上に追加される「グラフを表示」ボタンをクリックします。
 3. 表示期間、抽出条件、グラフ形式を選びます。条件に応じて自動的に表示を更新します。
 4. 「更新」でキャッシュを含めて取得し直します。
-5. 「エクスポート」からCSVを保存・コピーできます。「画像コピー」を選ぶと、資産総額、期間中の増減額と増減率、対象期間（期間名・開始日・終了日）がグラフの上に入ります。期間や抽出日の選択欄は画像に含まれません。
+5. 「エクスポート」からCSVを保存・コピーできます。「画像コピー」では、グラフの上に資産総額、期間中の増減額と増減率、対象期間が入ります。「1年」などの期間名は資産総額と同じ大きさで表示し、その下に開始日と終了日を添えます。期間や抽出日の選択欄は画像に含まれません。
 
 グラフ上をドラッグすると一時的に拡大表示できます。ズーム解除で元の期間表示に戻り、CSVやサマリーには影響しません。
 

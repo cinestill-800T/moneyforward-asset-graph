@@ -4,12 +4,12 @@ export function createGraphImage(chart, overview) {
     const context = canvas.getContext('2d');
     const width = chart.getBoundingClientRect().width;
     const scale = chart.width / width;
-    function readText(selector) {
+    function readText(selector, styleSelector) {
         const element = overview.querySelector(selector);
-        const style = getComputedStyle(element);
+        const style = getComputedStyle(styleSelector ? overview.querySelector(styleSelector) : element);
         context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
         const text = element.hidden ? '' : element.textContent;
-        return { text, font: context.font, color: style.color, width: context.measureText(text).width };
+        return { text, font: context.font, fontSize: parseFloat(style.fontSize), color: style.color, width: context.measureText(text).width };
     }
     const totalLabel = readText('.mf-total .mf-eyebrow');
     const total = readText('#mf-total-value');
@@ -17,7 +17,7 @@ export function createGraphImage(chart, overview) {
     const change = readText('#mf-change-value');
     const percent = readText('#mf-change-percent');
     const note = readText('#mf-change-note');
-    const periodLabel = readText('#mf-period-label');
+    const periodLabel = readText('#mf-period-label', '#mf-total-value');
     const periodDates = readText('#mf-period-dates');
     const padding = 16;
     const innerWidth = width - 2 * padding;
@@ -29,8 +29,9 @@ export function createGraphImage(chart, overview) {
     const metricsHeight = changeY + (note.text ? 84 : 68);
     const periodWidth = Math.max(periodLabel.width, periodDates.width);
     const periodOnRight = !stacked && changeX + changeWidth + 40 + periodWidth <= width - padding;
-    const periodY = periodOnRight ? padding : metricsHeight;
-    const headerHeight = Math.ceil((periodOnRight ? metricsHeight : periodY + 54) * scale);
+    const periodY = periodOnRight ? 10 : metricsHeight;
+    const datesY = periodY + periodLabel.fontSize + 6;
+    const headerHeight = Math.ceil(Math.max(metricsHeight, datesY + periodDates.fontSize + 10) * scale);
     canvas.width = chart.width;
     canvas.height = headerHeight + chart.height;
     context.fillStyle = getComputedStyle(overview).getPropertyValue('--mf-bg');
@@ -52,6 +53,6 @@ export function createGraphImage(chart, overview) {
     draw(percent, changeX + (change.width + 10) * changeScale, changeY + 26, percent.width * changeScale);
     if (note.text) draw(note, changeX, changeY + 52);
     draw(periodLabel, periodOnRight ? width - padding - periodLabel.width : padding, periodY);
-    draw(periodDates, periodOnRight ? width - padding - periodDates.width : padding, periodY + 20);
+    draw(periodDates, periodOnRight ? width - padding - periodDates.width : padding, datesY);
     return canvas;
 }

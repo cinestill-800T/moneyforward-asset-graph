@@ -39,9 +39,19 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
         return strokeText.call(this, text, ...args);
       };
       const fillText = CanvasRenderingContext2D.prototype.fillText;
-      CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
-        if (window.copyTexts && !this.canvas.isConnected) window.copyTexts.push(text);
-        return fillText.call(this, text, ...args);
+      CanvasRenderingContext2D.prototype.fillText = function(text, x, y, ...args) {
+        if (window.copyTexts && !this.canvas.isConnected) {
+          const metrics = this.measureText(text);
+          const scaleX = args[0] < metrics.width ? args[0] / metrics.width : 1;
+          const transform = this.getTransform();
+          const start = transform.transformPoint({x: x - metrics.actualBoundingBoxLeft * scaleX, y: y - metrics.actualBoundingBoxAscent});
+          const end = transform.transformPoint({x: x + metrics.actualBoundingBoxRight * scaleX, y: y + metrics.actualBoundingBoxDescent});
+          const style = document.createElement('span').style;
+          style.font = this.font;
+          window.copyTexts.push({text, fontSize: style.fontSize, fontWeight: style.fontWeight, color: this.fillStyle,
+            left: start.x, top: start.y, right: end.x, bottom: end.y});
+        }
+        return fillText.call(this, text, x, y, ...args);
       };
     });
     page.setDefaultTimeout(15000);
@@ -168,12 +178,15 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
         const originalColors = new Uint32Array(original.buffer);
         const chartMatches = originalColors.some((_, i) => original[4 * i + 3] === 255)
           && originalColors.every((color, i) => original[4 * i + 3] < 255 || color === copiedColors[i]);
-        const drawnText = window.copyTexts.join('');
+        const runs = window.copyTexts;
+        const findRun = selector => runs.find(run => run.text === document.querySelector(selector).textContent);
         window.copyTexts = null;
         return {
-          headerHeight, sameWidth: canvas.width === chart.width, chartMatches,
+          headerHeight, width: canvas.width, sameWidth: canvas.width === chart.width, chartMatches,
           headerHasContent: header.some((value, i) => value !== header[i % 4]),
-          drawnText, expectedText: [...document.querySelectorAll('.mf-total .mf-eyebrow, #mf-total-value, .mf-change .mf-eyebrow, #mf-change-value, #mf-change-percent, #mf-change-note:not([hidden]), #mf-period-label, #mf-period-dates')].map(el => el.textContent),
+          total: findRun('#mf-total-value'), period: findRun('#mf-period-label'), dates: findRun('#mf-period-dates'),
+          drawnText: runs.map(run => run.text).join(''),
+          expectedText: [...document.querySelectorAll('.mf-total .mf-eyebrow, #mf-total-value, .mf-change .mf-eyebrow, #mf-change-value, #mf-change-percent, #mf-change-note:not([hidden]), #mf-period-label, #mf-period-dates')].map(el => el.textContent),
           png: saveExample ? Array.from(new Uint8Array(await blob.arrayBuffer())) : null
         };
       }, saveExample);
@@ -181,7 +194,17 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
       assert.ok(image.chartMatches, 'PNG preserves the displayed chart at its original resolution');
       for (const text of image.expectedText) assert.ok(image.drawnText.includes(text), `PNG header includes ${text}`);
       assert.doesNotMatch(image.drawnText, /抽出日|詳細設定|エクスポート|月末（最終データ）/);
+      const {period, total, dates} = image;
+      assert.equal(period.fontSize, total.fontSize, 'period label uses the asset total font size');
+      assert.equal(period.fontWeight, total.fontWeight, 'period label uses the asset total font weight');
+      assert.equal(period.color, total.color, 'period label uses the asset total color');
+      assert.ok(period.bottom <= dates.top, 'date range is below the period label without overlap');
+      for (const run of [period, dates]) {
+        assert.ok(run.left >= 0 && run.right <= image.width && run.top >= 0 && run.bottom <= image.headerHeight,
+          `entire text fits in PNG header: ${run.text}`);
+      }
       if (saveExample) await fs.writeFile(path.join(repo, 'debug/graph-copy.png'), Buffer.from(image.png));
+      return period;
     };
     await idle();
     assert.equal(await page.$eval('#mf-select-day', el => el.checkVisibility()), true, 'day selection is visible without advanced settings');
@@ -358,7 +381,9 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     assert.equal(await page.$eval('.mf-overlay', element => element.dataset.theme), 'light');
     await assertPointAmounts();
     await page.screenshot({path:path.join(repo,'debug/design-light.png')});
-    await assertImageCopy(true);
+    const oneYearLabel = await assertImageCopy(true);
+    assert.equal(oneYearLabel.text, '1年');
+    assert.equal(oneYearLabel.fontSize, '44px', 'desktop one-year example uses the approved period label size');
     await click('settings'); await page.click('#mf-dark-mode-toggle'); await page.click('#mf-settings-save');
     await page.waitForSelector('.mf-settings-overlay', {hidden:true});
     await page.focus('#mf-modal-close'); await page.keyboard.press('Tab');
