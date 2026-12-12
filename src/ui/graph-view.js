@@ -134,9 +134,17 @@ export function createGraphView({ state: initial, version, onAction }) {
         $('.mf-change').classList.toggle('is-negative', difference < 0);
         const changeNote = $('#mf-change-note');
         changeNote.textContent = '';
-        if (model.yearToDate && !loading && latest) {
-            if (!canCompare) changeNote.textContent = '1月1日の記録がないため、増減を表示できません';
-            else if (latest.date !== model.range.end) changeNote.textContent = `最新の記録日 ${formatDisplayDate(latest.date)}`;
+        if (!loading && latest) {
+            const lastDate = formatDisplayDate(latest.date);
+            if (model.yearToDate) {
+                if (latest.date !== model.range.end) {
+                    changeNote.textContent = `${canCompare ? '' : '1月1日の記録なし・'}最新の記録日 ${lastDate}`;
+                } else if (!canCompare) changeNote.textContent = '1月1日の記録がないため、増減を表示できません';
+            } else if (!canCompare) {
+                changeNote.textContent = `記録日 ${lastDate}`;
+            } else if (first.date !== model.range.start || latest.date !== model.range.end) {
+                changeNote.textContent = `比較日 ${formatDisplayDate(first.date)} — ${lastDate}`;
+            }
         }
         changeNote.hidden = !changeNote.textContent;
         $('#mf-period-label').textContent = state.granularity === 'daily' ? `${state.month.replace('-', '年')}月 日次`
@@ -144,7 +152,8 @@ export function createGraphView({ state: initial, version, onAction }) {
                 : state.period.kind === 'year' ? `${state.period.year}年` : '指定期間';
         $('#mf-period-dates').textContent = model.range ? `${formatDisplayDate(model.range.start)} — ${formatDisplayDate(model.range.end)}` : '—';
         $('#mf-no-data').hidden = records.length > 0 || loading;
-        $('#mf-no-data').textContent = error ? 'データを取得できませんでした。更新ボタンで再試行してください。' : 'この条件に一致するデータがありません';
+        $('#mf-no-data').textContent = !model.range ? message
+            : error ? 'データを取得できませんでした。更新ボタンで再試行してください。' : 'この条件に一致するデータがありません';
         $('#mf-status').textContent = message;
         $('#mf-status').classList.toggle('is-error', error);
         $('#mf-chart').setAttribute('aria-label', `資産推移グラフ ${records.length}件。表示中の値はサマリーまたはCSVで確認できます。`);

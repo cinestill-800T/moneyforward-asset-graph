@@ -26,6 +26,27 @@ test('daily load requests only its month; historical cache and force refresh sha
     await repository.loadRange(query); assert.equal(requests.length, 1);
     await repository.loadRange({ ...query, force: true }); assert.equal(requests.length, 2);
 });
+test('partial CSV responses do not replace a complete month or persist after retry', async () => {
+    const store = storage();
+    const cache = createAssetCache(store, () => new Date(2026, 9, 9));
+    const complete = csv('2026-01-31');
+    const partial = csv('2026-01-01') + '\n2026-01-31,bad';
+    const query = { start: '2026-01-01', end: '2026-01-31' };
+    let response = partial;
+    const repository = createAssetRepository({ cache, fetcher: async () => new Response(response) });
+    await cache.set('2026-01', complete, '2026-02-01T00:00:00Z');
+    const result = await repository.loadRange({ ...query, force: true });
+    assert.equal(result.failures[0].kind, 'format');
+    assert.deepEqual(result.records.map(record => record.date), ['2026-01-01']);
+    assert.equal((await cache.get('2026-01')).csv, complete);
+    // Bad entries persisted by earlier versions must not make the error permanent.
+    await cache.set('2026-01', partial, '2026-02-02T00:00:00Z');
+    response = complete;
+    const retry = await repository.loadRange(query);
+    assert.deepEqual(retry.failures, []);
+    assert.deepEqual(retry.records.map(record => record.date), ['2026-01-31']);
+    assert.equal((await cache.get('2026-01')).csv, complete);
+});
 test('90 day history crosses year boundary and identifies a partial failure', async () => {
     const { repository, requests } = fixture('2025-12');
     const result = await repository.loadRange({ start: '2026-01-01', end: '2026-01-31', lookbackDays: 90 });

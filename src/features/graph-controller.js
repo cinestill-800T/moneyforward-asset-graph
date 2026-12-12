@@ -21,8 +21,9 @@ export function showGraphModal() {
     const zoom = createChartZoom(view.canvas, view.selection, renderer.getChart, view.zoom);
     applySettings(view.root, settingsStore.get());
     const unsubscribe = settingsStore.subscribe(settings => { applySettings(view.root, settings); draw(); });
-    function derive() {
-        const range = resolveRange(state);
+    function derive(range = model.range) {
+        // Reuse the requested dates on redraw, even if midnight passed during a fetch.
+        if (!range) return;
         const yearToDate = state.granularity === 'monthly' && state.period.kind === 'relative' && state.period.years === 'ytd';
         let records = selectRecords(data.records, range, state.granularity, state.extraction);
         if (yearToDate && state.extraction !== 'all') {
@@ -52,7 +53,7 @@ export function showGraphModal() {
         request = new AbortController();
         zoom.reset();
         data = { headers: [], records: [], failures: [] };
-        try { derive(); }
+        try { derive(resolveRange(state)); }
         catch (error) {
             model = { records: [], averages: [], range: null };
             status = { error: true, message: error.message }; draw(); return;
@@ -77,7 +78,8 @@ export function showGraphModal() {
     async function exportData(type) {
         if (status.loading || !model.records.length) { view.notice('データの取得後にエクスポートできます'); return; }
         try {
-            const csv = exportCSV(data.headers, model.records);
+            if (type !== 'csv') view.notice('コピー中…');
+            const csv = type === 'copyImage' ? null : exportCSV(data.headers, model.records);
             if (type === 'csv') {
                 const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
                 const link = document.createElement('a'); link.href = url; link.download = `moneyforward_graph_data_${today()}.csv`; link.click();

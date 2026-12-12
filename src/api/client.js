@@ -13,7 +13,10 @@ export function createAssetRepository({ fetcher = (...args) => fetch(...args), c
         if (!force) {
             try {
                 const saved = await cache.get(month);
-                if (saved) return { ...parseAssetCSV(saved.csv), fetchedAt: saved.fetchedAt };
+                if (saved) {
+                    const data = parseAssetCSV(saved.csv);
+                    if (!data.invalidRows) return { ...data, fetchedAt: saved.fetchedAt };
+                }
             } catch {
                 signal?.throwIfAborted();
                 // Storage failure must not prevent a live request.
@@ -32,7 +35,10 @@ export function createAssetRepository({ fetcher = (...args) => fetch(...args), c
         catch (error) { throw new AssetRequestError('format', error.message); }
         const fetchedAt = now().toISOString();
         let cacheWarning = false;
-        try { await cache.set(month, text, fetchedAt); } catch { cacheWarning = true; }
+        // Display valid rows with a warning, but never replace a complete month with a partial CSV.
+        if (!data.invalidRows) {
+            try { await cache.set(month, text, fetchedAt); } catch { cacheWarning = true; }
+        }
         signal?.throwIfAborted();
         return { ...data, fetchedAt, cacheWarning };
     }

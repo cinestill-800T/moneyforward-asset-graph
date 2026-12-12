@@ -18,7 +18,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
   const blocked = [];
   const requests = [];
   let failureMonth = null;
-  let omittedDate = null;
+  const omittedDates = new Set();
   const totalForDate = date => { const d = Date.parse(date) / 86400000; return Math.round(6000000 + (d - 18000) * 2600 + Math.sin(d / 35) * 175000 + Math.cos(d / 9) * 38000); };
   const expectedAverage = (date, days) => Math.round(Array.from({length: days}, (_, i) => totalForDate(new Date(Date.parse(date) - i * 86400000).toISOString().slice(0, 10))).reduce((a, b) => a + b, 0) / days);
   try {
@@ -103,7 +103,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
           return `${date.slice(0, 8)}${String(day).padStart(2, '0')},${total},${Math.round(total * .32)},${total - Math.round(total * .32)}`;
         });
         await new Promise(resolve => setTimeout(resolve, 30));
-        return void request.respond({status: 200, contentType: 'text/csv', body: 'Date,Total,Cash,Stocks\r\n' + rows.filter(row => row.slice(0, 10) !== omittedDate).join('\r\n')});
+        return void request.respond({status: 200, contentType: 'text/csv', body: 'Date,Total,Cash,Stocks\r\n' + rows.filter(row => !omittedDates.has(row.slice(0, 10))).join('\r\n')});
       }
       if (url === 'https://moneyforward.com/favicon.ico') return void request.respond({status: 204});
       blocked.push(url);
@@ -185,6 +185,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
           headerHeight, width: canvas.width, sameWidth: canvas.width === chart.width, chartMatches,
           headerHasContent: header.some((value, i) => value !== header[i % 4]),
           total: findRun('#mf-total-value'), period: findRun('#mf-period-label'), dates: findRun('#mf-period-dates'),
+          note: document.querySelector('#mf-change-note').hidden ? null : findRun('#mf-change-note'),
           drawnText: runs.map(run => run.text).join(''),
           expectedText: [...document.querySelectorAll('.mf-total .mf-eyebrow, #mf-total-value, .mf-change .mf-eyebrow, #mf-change-value, #mf-change-percent, #mf-change-note:not([hidden]), #mf-period-label, #mf-period-dates')].map(el => el.textContent),
           png: saveExample ? Array.from(new Uint8Array(await blob.arrayBuffer())) : null
@@ -199,7 +200,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
       assert.equal(period.fontWeight, total.fontWeight, 'period label uses the asset total font weight');
       assert.equal(period.color, total.color, 'period label uses the asset total color');
       assert.ok(period.bottom <= dates.top, 'date range is below the period label without overlap');
-      for (const run of [period, dates]) {
+      for (const run of [period, dates, image.note].filter(Boolean)) {
         assert.ok(run.left >= 0 && run.right <= image.width && run.top >= 0 && run.bottom <= image.headerHeight,
           `entire text fits in PNG header: ${run.text}`);
       }
@@ -239,20 +240,30 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     assert.equal((await graph()).labels[0], yearStart, 'month-end extraction retains the January 1 baseline');
     await page.select('#mf-select-day', '7');
     if (current !== yearStart) {
-      omittedDate = current;
+      omittedDates.add(current);
       await click('refresh');
       const previousDay = addDays(current, -1);
       assert.equal((await graph()).labels.at(-1), previousDay);
       await assertYearChange(previousDay);
       assert.ok((await page.$eval('#mf-change-note', el => el.textContent)).includes(previousDay.replaceAll('-', '/')));
-      omittedDate = yearStart;
+      omittedDates.delete(current);
+      omittedDates.add(yearStart);
       await click('refresh');
       assert.equal((await graph()).labels.includes(yearStart), false);
       assert.equal(await page.$eval('#mf-change-value', el => el.textContent), '—');
       assert.equal(await page.$eval('#mf-change-percent', el => el.textContent), '—');
       assert.match(await page.$eval('#mf-change-note', el => el.textContent), /1月1日/);
       await assertImageCopy();
-      omittedDate = null;
+      if (previousDay !== yearStart) {
+        omittedDates.add(current);
+        await click('refresh');
+        assert.equal(await page.$eval('#mf-change-value', el => el.textContent), '—');
+        const note = await page.$eval('#mf-change-note', el => el.textContent);
+        assert.match(note, /1月1日/);
+        assert.ok(note.includes(previousDay.replaceAll('-', '/')), 'missing baseline must not hide latest record date');
+        await assertImageCopy();
+      }
+      omittedDates.clear();
       await click('refresh');
       await assertYearChange(current);
     }
@@ -343,7 +354,13 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await page.select('#mf-select-year', '2024'); await idle();
     assert.equal((await graph()).labels.length, 12);
     assert.deepEqual((await graph()).labels, Array.from({length:12}, (_, i) => `2024-${String(i + 1).padStart(2,'0')}-07`));
+    assert.equal(await page.$eval('#mf-change-note', el => el.textContent), '比較日 2024/01/07 — 2024/12/07');
+    assert.equal(await page.$eval('#mf-period-dates', el => el.textContent), '2024/01/01 — 2024/12/31');
     await assertImageCopy();
+    await page.setViewport({width:390,height:844});
+    await assertImageCopy();
+    assert.equal(await page.$eval('.mf-dialog', el => el.scrollWidth <= el.clientWidth + 1), true);
+    await page.setViewport({width:1440,height:1000});
     for (const day of ['1', '15', '28', '29', '30', '31']) {
       await page.select('#mf-select-day', day); await idle();
       const selected = await graph();
@@ -361,8 +378,12 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     }); await idle();
     await page.select('#mf-select-day', 'all'); await idle();
     assert.deepEqual((await graph()).labels, ['2024-01-01','2024-01-02','2024-01-03']);
+    assert.equal(await page.$eval('#mf-change-note', el => el.hidden), true);
     assert.match(await page.$eval('#mf-status', element => element.textContent), /3件の実績/);
     await assertImageCopy();
+    await page.select('#mf-select-day', '2');
+    assert.equal(await page.$eval('#mf-change-note', el => el.textContent), '記録日 2024/01/02');
+    assert.equal(await page.$eval('#mf-change-value', el => el.textContent), '—');
     await page.select('#mf-select-day', 'last'); await idle();
     await click('period', '1');
     assert.equal(await page.$('#mf-prediction'), null, 'prediction control has been removed');
@@ -399,6 +420,12 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await click('advanced'); await page.select('#mf-period-kind', 'range'); await idle();
     await page.evaluate(() => { const el=document.querySelector('#mf-input-start'); el.value='2025-01-01'; el.dispatchEvent(new Event('change',{bubbles:true})); }); await idle();
     assert.match(await page.$eval('#mf-status', el=>el.textContent), /開始日/);
+    assert.match(await page.$eval('#mf-no-data', el => el.textContent), /開始日/);
+    await click('advanced');
+    assert.equal(await page.$eval('#mf-advanced', el => el.hidden), true, 'invalid range does not freeze controls');
+    await click('advanced');
+    await page.evaluate(() => { const el=document.querySelector('#mf-input-start'); el.value='2024-01-01'; el.dispatchEvent(new Event('change',{bubbles:true})); }); await idle();
+    assert.deepEqual((await graph()).labels, ['2024-01-03']);
     await click('period', '1'); await click('advanced');
     // Closing cancels a pending request; reopening has one active chart and valid focus.
     await page.evaluate(() => { document.querySelector('#mf-modal-fetch').click(); document.querySelector('#mf-modal-close').click(); });
