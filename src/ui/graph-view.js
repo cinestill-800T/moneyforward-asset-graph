@@ -1,4 +1,4 @@
-import { PERIODS } from '../features/graph-state.js';
+import { PERIODS, canCompareYear } from '../features/graph-state.js';
 import { MA_PERIODS, changeBetween, summarize } from '../domain/assets.js';
 import { formatDisplayDate, today } from '../domain/dates.js';
 import { escapeHTML as e, icon, currency, signedCurrency, percent, trapFocus } from './shared.js';
@@ -38,6 +38,7 @@ export function createGraphView({ state: initial, version, onAction }) {
           </div>
           <div class="mf-control-row">
             <div class="mf-control-group"><label for="mf-select-day" class="mf-control-label">抽出日</label><select id="mf-select-day" data-field="extraction"><option value="all">全日</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}日</option>`).join('')}<option value="last">月末（最終データ）</option></select><span id="mf-extraction-hint" class="mf-hint">毎月の指定日の資産額を比較します</span></div>
+            <label class="mf-inline mf-control-right" title="合計の「1年」「指定年」「日次」で選べます"><input type="checkbox" id="mf-chart-year-compare-check" data-field="compareYear">前年比較</label>
           </div>
           <div id="mf-daily-nav" class="mf-daily-nav" hidden>
             <label>日次の対象年 <select id="mf-daily-year" aria-label="日次の対象年">${Array.from({ length: new Date().getFullYear() - 1999 }, (_, i) => new Date().getFullYear() - i).map(year => `<option>${year}</option>`).join('')}</select></label>
@@ -121,6 +122,8 @@ export function createGraphView({ state: initial, version, onAction }) {
         $('#mf-extraction-hint').textContent = model.yearToDate && state.extraction !== 'all'
             ? `${extractionHint}。1月1日と最新の記録も表示します` : extractionHint;
         $('#mf-grid').checked = state.grid;
+        $('#mf-chart-year-compare-check').checked = state.compareYear;
+        $('#mf-chart-year-compare-check').disabled = !canCompareYear(state);
         $('#mf-loading').hidden = !loading;
         $('#mf-modal-fetch').disabled = loading;
         $('#mf-chart').setAttribute('aria-busy', String(loading));

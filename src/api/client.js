@@ -1,5 +1,5 @@
 import { createAssetCache } from './cache.js';
-import { addDays, monthsBetween, monthEnd } from '../domain/dates.js';
+import { addDays, addMonths, monthsBetween, monthEnd } from '../domain/dates.js';
 import { mergeRecords, parseAssetCSV } from '../domain/assets.js';
 
 export class AssetRequestError extends Error {
@@ -52,8 +52,11 @@ export function createAssetRepository({ fetcher = (...args) => fetch(...args), c
         return { ...data, fetchedAt, cacheWarning };
     }
 
-    async function loadRange({ start, end, lookbackDays = 0, force = false, signal, onProgress = () => {} }) {
-        const months = monthsBetween(lookbackDays ? addDays(start, 1 - lookbackDays) : start, end);
+    async function loadRange({ start, end, lookbackDays = 0, compareYear = false, force = false, signal, onProgress = () => {} }) {
+        const current = monthsBetween(lookbackDays ? addDays(start, 1 - lookbackDays) : start, end);
+        // A daily comparison needs only one extra month. Rolling years share a boundary month.
+        const previous = compareYear ? monthsBetween(addMonths(start, -12), addMonths(end, -12)) : [];
+        const months = [...new Set([...current, ...previous])];
         const results = new Array(months.length);
         const failures = [];
         let cursor = 0, completed = 0;
@@ -76,7 +79,9 @@ export function createAssetRepository({ fetcher = (...args) => fetch(...args), c
         await Promise.all(Array.from({ length: Math.min(concurrency, months.length) }, worker));
         signal?.throwIfAborted();
         const valid = results.filter(Boolean);
-        const headers = [...new Set(valid.flatMap(result => result.headers))];
+        // Comparison and moving-average history must not add columns to the exported range.
+        const visible = results.slice(current.indexOf(start.slice(0, 7)), current.length);
+        const headers = [...new Set(visible.flatMap(result => result?.headers ?? []))];
         const timestamps = valid.map(result => result.fetchedAt).filter(Boolean).sort();
         return {
             headers, records: mergeRecords(...valid.map(result => result.records)), failures,

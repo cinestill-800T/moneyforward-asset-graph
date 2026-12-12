@@ -33,7 +33,8 @@ export const pointLabels = {
                 const text = formatPointAmount(value, difference);
                 const halfWidth = ctx.measureText(text).width / 2;
                 const x = Math.max(chartArea.left + halfWidth, Math.min(chartArea.right - halfWidth, element.x));
-                const y = Math.max(chartArea.top - 8, Math.min(chartArea.bottom - 8, element.y - 14));
+                const offset = dataset.seriesType === 'previous' ? 14 : -14;
+                const y = Math.max(chartArea.top - 8, Math.min(chartArea.bottom - 8, element.y + offset));
                 ctx.strokeText(text, x, y);
                 ctx.fillText(text, x, y);
             });

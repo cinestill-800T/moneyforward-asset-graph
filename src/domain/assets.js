@@ -41,6 +41,20 @@ export function selectRecords(records, { start, end }, granularity = 'daily', ex
     return [...lastByMonth.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+// Match calendar dates, not array positions. Only month-end extraction may use a different day.
+export function previousYearPoints(source, displayed, granularity, extraction) {
+    const byMonth = granularity === 'monthly' && extraction === 'last';
+    const lookup = new Map();
+    for (const record of source) {
+        const key = byMonth ? record.date.slice(0, 7) : record.date;
+        if (!lookup.has(key) || lookup.get(key).date < record.date) lookup.set(key, record);
+    }
+    return displayed.map(({ date }) => {
+        const year = Number(date.slice(0, 4)) - 1;
+        return lookup.get(year + date.slice(4, byMonth ? 7 : 10)) ?? null;
+    });
+}
+
 export function changeBetween(previous, current) {
     if (previous == null || current == null) return { difference: null, percent: null };
     return { difference: current - previous, percent: previous === 0 ? null : (current - previous) / Math.abs(previous) * 100 };

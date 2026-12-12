@@ -18,6 +18,30 @@ function fixture(failMonth, options = {}) {
     } });
     return { requests, repository };
 }
+test('year comparison requests only the matching months and shares boundary and moving-average months', async () => {
+    const { repository, requests } = fixture();
+    await repository.loadRange({ start: '2024-02-01', end: '2024-02-29', compareYear: true });
+    assert.deepEqual(requests, ['2024-02', '2023-02']);
+    requests.length = 0;
+    await repository.loadRange({ start: '2024-01-01', end: '2024-12-31', compareYear: true, force: true });
+    assert.equal(new Set(requests).size, 24);
+    assert.equal(requests.length, 24);
+    requests.length = 0;
+    await repository.loadRange({ start: '2024-03-15', end: '2025-03-15', compareYear: true, lookbackDays: 90, force: true });
+    assert.equal(requests.length, 25);
+    assert.equal(new Set(requests).size, 25);
+    assert.equal(requests.sort()[0], '2023-03');
+    assert.equal(requests.at(-1), '2025-03');
+});
+test('comparison data cannot add old categories to the current CSV', async () => {
+    const repository = createAssetRepository({ cache: createAssetCache(storage()), fetcher: async url => {
+        const date = url.match(/list\/(\d{4}-\d{2}-\d{2})/)[1];
+        return new Response(`Date,Total,${date.startsWith('2023') ? 'Former' : 'Current'}\n${date},100,100`);
+    } });
+    const result = await repository.loadRange({ start: '2024-01-01', end: '2024-01-31', compareYear: true, lookbackDays: 20 });
+    assert.equal(result.records.length, 3);
+    assert.deepEqual(result.headers, ['Date', 'Total', 'Current']);
+});
 test('daily load requests only its month; historical cache and force refresh share path', async () => {
     const { repository, requests } = fixture();
     const query = { start: '2026-01-01', end: '2026-01-31' };

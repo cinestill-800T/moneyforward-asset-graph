@@ -15,6 +15,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
   const manifest = JSON.parse(await fs.readFile(path.join(extension, 'manifest.json'), 'utf8'));
   let browser;
   const errors = [];
+  const expectedFailures = new Set();
   const blocked = [];
   const requests = [];
   let failureMonth = null;
@@ -58,7 +59,9 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await page.emulateTimezone('Asia/Tokyo');
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
-      if (message.type() === 'error' && !(message.text().includes('503') && message.location().url?.includes('/bs/history/list/2024-02'))) errors.push({text: message.text(), location: message.location()});
+      if (message.type() !== 'error') return;
+      if (message.text().includes('503') && expectedFailures.delete(message.location().url)) return;
+      errors.push({text: message.text(), location: message.location()});
     });
     const cdp = await browser.target().createCDPSession();
     await cdp.send('Browser.setDownloadBehavior', {behavior: 'allow', downloadPath: temporary, eventsEnabled: true});
@@ -96,7 +99,10 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
         const date = csvMatch[1];
         const [year, month, days] = date.split('-').map(Number);
         requests.push(date.slice(0, 7));
-        if (date.startsWith(failureMonth || 'impossible')) return void request.respond({status: 503, body: 'unavailable'});
+        if (date.startsWith(failureMonth || 'impossible')) {
+          expectedFailures.add(url);
+          return void request.respond({status: 503, body: 'unavailable'});
+        }
         const rows = Array.from({length: days}, (_, index) => {
           const day = index + 1;
           const total = totalForDate(`${date.slice(0, 8)}${String(day).padStart(2, '0')}`);
@@ -118,6 +124,23 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
       const c = Chart.getChart('mf-chart');
       return {id: c.id, labels: c.data.labels, type: c.config.type, datasets: c.data.datasets.map(d => ({label: d.label, role: d.seriesType, data: d.data}))};
     });
+    const compare = '#mf-chart-year-compare-check';
+    const assertComparisonDisabled = async () => {
+      assert.ok(await page.$eval(compare, el => el.disabled && !el.checked));
+      assert.ok(!(await graph()).datasets.some(d => d.role === 'previous'));
+    };
+    const enableComparison = async (previousDate = date => `${Number(date.slice(0, 4)) - 1}${date.slice(4)}`) => {
+      const before = await graph();
+      const balances = () => page.$$eval('#mf-total-value, #mf-change-value, #mf-change-percent', els => els.map(el => el.textContent));
+      const totals = await balances();
+      await page.click(compare); await idle();
+      assert.ok(await page.$eval(compare, el => el.checked && !el.disabled));
+      const after = await graph();
+      assert.deepEqual(after.labels, before.labels);
+      assert.deepEqual(after.datasets.find(d => d.role === 'actual').data, before.labels.map(totalForDate));
+      assert.deepEqual(after.datasets.find(d => d.role === 'previous').data, before.labels.map(date => totalForDate(previousDate(date))));
+      assert.deepEqual(await balances(), totals, 'previous year does not change the displayed balances');
+    };
     const amountLabel = (value, difference = false) => {
       const text = Math.abs(value) >= 100000000 ? (value / 100000000).toFixed(1) + '億'
         : Math.abs(value) >= 10000 ? (value / 10000).toFixed(0) + '万' : value.toLocaleString('ja-JP');
@@ -227,6 +250,7 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     };
     await page.select('#mf-select-day', '7');
     await click('period', 'ytd');
+    await assertComparisonDisabled();
     assert.equal(await page.$eval('[data-action="period"][data-value="ytd"]', el => el.getAttribute('aria-pressed')), 'true');
     assert.equal(await page.$eval('#mf-period-label', el => el.textContent), '今年');
     assert.equal(await page.$eval('#mf-period-dates', el => el.textContent), `${yearStart.replaceAll('-', '/')} — ${current.replaceAll('-', '/')}`);
@@ -273,11 +297,13 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     assert.ok(extracted.labels.length >= 11);
     assert.ok(extracted.labels.every(date => date.endsWith('-07')), 'monthly observations use the selected day');
     await assertPointAmounts();
+    await enableComparison();
     await page.click('.mf-export summary'); await page.click('[data-action="copyData"]');
     await page.waitForFunction(() => document.querySelector('#mf-status').textContent === 'CSVをコピーしました');
     const selectedCSV = await page.evaluate(() => navigator.clipboard.readText());
     const { parseCSV } = await import('../src/domain/csv.js');
     assert.deepEqual(parseCSV(selectedCSV).slice(1).map(row => row[0]).sort(), extracted.labels, 'CSV uses the same selected days');
+    await page.click(compare); await idle();
     await click('ma', '20');
     let result = await graph();
     assert.equal(result.datasets[1].data.at(-1), expectedAverage(result.labels.at(-1), 20));
@@ -338,7 +364,19 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
     await click('summary');
     await page.evaluate(() => { document.querySelector('[data-action="monthNumber"][data-value="2"]').click(); document.querySelector('[data-action="monthNumber"][data-value="3"]').click(); });
     await idle(); result = await graph(); assert.equal(result.labels[0], '2024-03-01');
+    await enableComparison();
+    await click('summary');
+    assert.deepEqual(await page.$$eval('#mf-summary-table tbody th', cells => cells.map(cell => cell.textContent)), ['2024-03']);
+    await click('summary');
+    failureMonth = '2023-03'; await click('refresh');
+    result = await graph();
+    assert.deepEqual(result.datasets.find(d => d.role === 'actual').data, result.labels.map(totalForDate));
+    assert.ok(!result.datasets.some(d => d.role === 'previous'));
+    assert.match(await page.$eval('#mf-status', el => el.textContent), /2023-03/);
+    failureMonth = null; await click('refresh');
+    assert.ok((await graph()).datasets.some(d => d.role === 'previous'));
     await click('mode', 'difference'); assert.equal((await graph()).type, 'bar');
+    await assertComparisonDisabled();
     await assertPointAmounts();
     assert.equal(await page.$eval('[data-action="ma"][data-value="0"]', button => button.getAttribute('aria-pressed')), 'true');
     await click('ma', '20'); assert.equal((await graph()).type, 'line');
@@ -369,8 +407,11 @@ const puppeteer = require(path.join(repo, 'design-assets/node_modules/puppeteer'
       if (day === '29') assert.ok(selected.labels.includes('2024-02-29'));
       if (day === '31') assert.equal(selected.labels.length, 7, 'missing 31st days are not replaced by month-end');
     }
+    await page.select('#mf-select-day', 'last'); await idle();
+    await enableComparison(date => date === '2024-02-29' ? '2023-02-28' : '2023' + date.slice(4));
     await page.select('#mf-select-day', '7'); await idle();
     await page.select('#mf-period-kind', 'range'); await idle();
+    await assertComparisonDisabled();
     await page.evaluate(() => {
       const start = document.querySelector('#mf-input-start'), end = document.querySelector('#mf-input-end');
       start.value = '2024-01-01'; start.dispatchEvent(new Event('change', {bubbles:true}));

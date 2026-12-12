@@ -1,6 +1,6 @@
 import { assetRepository } from '../api/client.js';
 import { EXTENSION_VERSION, settingsStore, applySettings } from '../core/config.js';
-import { selectRecords, mergeRecords, movingAverage, exportCSV } from '../domain/assets.js';
+import { selectRecords, mergeRecords, movingAverage, previousYearPoints, exportCSV } from '../domain/assets.js';
 import { today } from '../domain/dates.js';
 import { createGraphState, reduceGraphState, resolveRange } from './graph-state.js';
 import { createGraphView } from '../ui/graph-view.js';
@@ -31,12 +31,14 @@ export function showGraphModal() {
             const latest = data.records.findLast(record => record.date >= range.start && record.date <= range.end);
             records = mergeRecords(records, [opening, latest].filter(Boolean));
         }
-        model = { range, records, yearToDate, averages: state.maDays ? movingAverage(data.records, records, state.maDays, data.failures.map(failure => failure.month)) : [] };
+        const previous = state.compareYear ? previousYearPoints(data.records, records, state.granularity, state.extraction) : null;
+        model = { range, records, yearToDate, previous, averages: state.maDays ? movingAverage(data.records, records, state.maDays, data.failures.map(failure => failure.month)) : [] };
     }
     function draw() {
         if (closed) return;
         const message = status.loading || status.error ? status.message
             : (model.records.length ? `${model.records.length}件の実績を表示` : 'この条件に一致するデータがありません')
+                + (model.previous?.length && !model.previous.some(Boolean) ? ' 比較できる前年の記録がありません。' : '')
                 + (data.cacheWarning ? ' キャッシュを保存できませんでした。表示は継続できます。' : '');
         view.render(state, model, { ...status, message });
         view.legend(renderer.render(state, model, settingsStore.get()));
@@ -60,7 +62,7 @@ export function showGraphModal() {
         }
         status = { loading: true, message: 'データを取得中…' }; draw();
         try {
-            const result = await assetRepository.loadRange({ ...model.range, lookbackDays: state.maDays, force, signal: request.signal,
+            const result = await assetRepository.loadRange({ ...model.range, lookbackDays: state.maDays, compareYear: state.compareYear, force, signal: request.signal,
                 onProgress({ completed, total }) { if (!closed && id === generation) view.notice(`データを取得中… ${completed} / ${total}ヶ月`); } });
             if (closed || id !== generation) return;
             data = result; derive();
@@ -106,7 +108,7 @@ export function showGraphModal() {
         const previous = state;
         state = reduceGraphState(state, action);
         const needsLoad = ['period', 'periodKind', 'year', 'start', 'end', 'granularity', 'month'].includes(action.type) || state.maDays > previous.maDays;
-        if (needsLoad) return void load();
+        if (needsLoad || state.compareYear !== previous.compareYear) return void load();
         if (['mode', 'extraction'].includes(action.type)) zoom.reset();
         try { derive(); draw(); } catch (error) { view.notice(error.message, true); }
     }

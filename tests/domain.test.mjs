@@ -2,8 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseCSV, generateCSV } from '../src/domain/csv.js';
 import { normalizeDate, addMonths, monthsBetween, addDays } from '../src/domain/dates.js';
-import { parseAssetCSV, selectRecords, summarize, exportCSV } from '../src/domain/assets.js';
+import { parseAssetCSV, selectRecords, previousYearPoints, summarize, exportCSV } from '../src/domain/assets.js';
 import { createGraphState, reduceGraphState, resolveRange, PERIODS } from '../src/features/graph-state.js';
+test('previous-year values align by actual dates or by final monthly observations, never by row index', () => {
+    const source = ['2023-02-28', '2023-02-27', '2023-03-01', '2024-02-29'].map(date => ({ date }));
+    const displayed = ['2024-02-29', '2024-03-01', '2024-04-01', '2025-02-28'].map(date => ({ date }));
+    assert.deepEqual(previousYearPoints(source, displayed, 'daily', 'last'), [null, source[2], null, null]);
+    assert.deepEqual(previousYearPoints(source, displayed, 'monthly', 'last'), [source[0], source[2], null, source[3]]);
+    assert.deepEqual(previousYearPoints(source, displayed, 'monthly', '29'), [null, source[2], null, null]);
+});
+test('previous-year comparison is opt-in and turns off outside supported periods or total mode', () => {
+    const enable = state => reduceGraphState(state, { type: 'compareYear', value: true });
+    const initial = createGraphState();
+    assert.equal(enable(initial).compareYear, false);
+    const annual = enable(reduceGraphState(initial, { type: 'period', value: '1' }));
+    assert.equal(annual.compareYear, true);
+    assert.equal(reduceGraphState(annual, { type: 'period', value: 'ytd' }).compareYear, false);
+    assert.equal(reduceGraphState(annual, { type: 'mode', value: 'stacked' }).compareYear, false);
+    assert.equal(enable(reduceGraphState(initial, { type: 'periodKind', value: 'year' })).compareYear, true);
+    assert.equal(enable(reduceGraphState(initial, { type: 'granularity', value: 'daily' })).compareYear, true);
+});
 test('CSV quotes, multiline fields, BOM and CRLF round-trip with original detail', () => {
     const rows = [['日付', '合計', '現金', '詳細'], ['2024/1/1', '1,200', '1,200', '名称,"quoted"\r\nnext line']];
     assert.deepEqual(parseCSV('\uFEFF' + generateCSV(rows) + '\r\n'), rows);

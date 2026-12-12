@@ -30,6 +30,10 @@ export function createChartRenderer(canvas) {
                     gradient.addColorStop(1, color.alpha(0).rgbString());
                     return gradient;
                 }, fill: true, pointRadius: records.length <= 50 ? 3 : 0, pointHoverRadius: 5, borderWidth: 2.3 });
+            if (model.previous?.some(Boolean)) {
+                datasets.push({ label: '前年の資産総額', seriesType: 'previous', data: model.previous.map(point => point?.total ?? null),
+                    borderColor: theme.color2, borderDash: [5, 4], borderWidth: 2, pointRadius: records.length <= 50 ? 3 : 0, fill: false });
+            }
         }
         if (state.maDays && state.mode !== 'difference') datasets.push({ label: `${maLabel(state.maDays)}移動平均`, seriesType: 'average', data: averages,
             borderColor: theme.color3, borderDash: [6, 5], borderWidth: 1.8, pointRadius: 0, fill: false, stack: 'average' });
@@ -43,7 +47,10 @@ export function createChartRenderer(canvas) {
             plugins: { pointLabels: { color: text, halo: dark ? '#171c24' : '#ffffff' }, legend: { display: false }, tooltip: {
                 backgroundColor: dark ? '#232c39' : '#ffffff', titleColor: dark ? '#f0f4fb' : '#18273c', bodyColor: text,
                 borderColor: grid, borderWidth: 1, padding: 13, displayColors: true,
-                callbacks: { label: item => `${item.dataset.label}: ${currency(item.parsed.y)}` }
+                callbacks: { label: item => {
+                    const label = item.dataset.seriesType === 'previous' ? `前年（${model.previous[item.dataIndex].date}）` : item.dataset.label;
+                    return `${label}: ${currency(item.parsed.y)}`;
+                } }
             } },
             scales: {
                 x: { grid: { display: state.grid, color: grid }, border: { display: false }, ticks: { color: text, maxRotation: 0, autoSkip: true, maxTicksLimit: 9, padding: 14,
