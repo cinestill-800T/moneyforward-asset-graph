@@ -47,6 +47,28 @@ test('partial CSV responses do not replace a complete month or persist after ret
     assert.deepEqual(retry.records.map(record => record.date), ['2026-01-31']);
     assert.equal((await cache.get('2026-01')).csv, complete);
 });
+test('wrong-month CSV cannot replace a valid cache and a bad cached month is fetched again', async () => {
+    const cache = createAssetCache(storage(), () => new Date(2026, 9, 9));
+    const january = csv('2026-01-31'), february = csv('2026-02-28');
+    let response = february;
+    const repository = createAssetRepository({ cache, fetcher: async () => new Response(response) });
+    await cache.set('2026-01', january, 'before');
+    const wrong = await repository.loadRange({ start: '2026-01-01', end: '2026-01-31', force: true });
+    assert.equal(wrong.failures[0].kind, 'format');
+    assert.deepEqual(wrong.records, []);
+    assert.equal((await cache.get('2026-01')).csv, january);
+    await cache.set('2026-01', february, 'before');
+    response = january + '\n2026-02-01,2000';
+    const recovered = await repository.getMonth('2026-01');
+    assert.deepEqual(recovered.records.map(record => record.date), ['2026-01-31']);
+    assert.equal((await cache.get('2026-01')).csv, response);
+});
+test('cancellation during cache lookup cannot return a cached month', async () => {
+    const controller = new AbortController();
+    const cache = { async get() { controller.abort(); return { csv: csv('2026-01-31') }; } };
+    const repository = createAssetRepository({ cache, fetcher: () => assert.fail('unexpected network request') });
+    await assert.rejects(repository.getMonth('2026-01', { signal: controller.signal }), { name: 'AbortError' });
+});
 test('90 day history crosses year boundary and identifies a partial failure', async () => {
     const { repository, requests } = fixture('2025-12');
     const result = await repository.loadRange({ start: '2026-01-01', end: '2026-01-31', lookbackDays: 90 });

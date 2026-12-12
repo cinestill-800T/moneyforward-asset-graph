@@ -6,6 +6,14 @@ export class AssetRequestError extends Error {
     constructor(kind, message) { super(message); this.name = 'AssetRequestError'; this.kind = kind; }
 }
 
+function parseMonth(csv, month) {
+    const data = parseAssetCSV(csv);
+    const records = data.records.filter(record => record.date.startsWith(month));
+    // A header-only response is valid. Rows exclusively from another month are not.
+    if (data.records.length && !records.length) throw new Error('取得したCSVの年月が指定した月と異なります');
+    return { ...data, records };
+}
+
 /** Shared month repository. Requests are abortable and have no global lock. */
 export function createAssetRepository({ fetcher = (...args) => fetch(...args), cache = createAssetCache(), concurrency = 6, now = () => new Date() } = {}) {
     async function getMonth(month, { force = false, signal } = {}) {
@@ -13,8 +21,9 @@ export function createAssetRepository({ fetcher = (...args) => fetch(...args), c
         if (!force) {
             try {
                 const saved = await cache.get(month);
+                signal?.throwIfAborted();
                 if (saved) {
-                    const data = parseAssetCSV(saved.csv);
+                    const data = parseMonth(saved.csv, month);
                     if (!data.invalidRows) return { ...data, fetchedAt: saved.fetchedAt };
                 }
             } catch {
@@ -31,7 +40,7 @@ export function createAssetRepository({ fetcher = (...args) => fetch(...args), c
             throw new AssetRequestError('auth', 'CSVを取得できません。MoneyForwardのログイン状態を確認してください');
         }
         let data;
-        try { data = parseAssetCSV(text); }
+        try { data = parseMonth(text, month); }
         catch (error) { throw new AssetRequestError('format', error.message); }
         const fetchedAt = now().toISOString();
         let cacheWarning = false;
@@ -54,7 +63,7 @@ export function createAssetRepository({ fetcher = (...args) => fetch(...args), c
                 const index = cursor++, month = months[index];
                 try {
                     const data = await getMonth(month, { force, signal });
-                    results[index] = { ...data, records: data.records.filter(record => record.date.startsWith(month)) };
+                    results[index] = data;
                     if (data.invalidRows) failures.push({ month, kind: 'format', message: `${data.invalidRows}件の不正な行を除外しました` });
                 } catch (error) {
                     if (signal?.aborted || error.name === 'AbortError') throw error;
