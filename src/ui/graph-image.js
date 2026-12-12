@@ -7,9 +7,11 @@ export function createGraphImage(chart, overview) {
     function readText(selector, styleSelector) {
         const element = overview.querySelector(selector);
         const style = getComputedStyle(styleSelector ? overview.querySelector(styleSelector) : element);
-        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        // The on-screen balance can grow to 64px. Keep the approved PNG header at 44px or less.
+        const fontSize = Math.min(parseFloat(style.fontSize), 44);
+        context.font = `${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
         const text = element.hidden ? '' : element.textContent;
-        return { text, font: context.font, fontSize: parseFloat(style.fontSize), color: style.color, width: context.measureText(text).width };
+        return { text, font: context.font, fontSize, color: style.color, width: context.measureText(text).width };
     }
     const totalLabel = readText('.mf-total .mf-eyebrow');
     const total = readText('#mf-total-value');

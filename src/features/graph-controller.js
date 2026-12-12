@@ -103,6 +103,7 @@ export function showGraphModal() {
         if (action.type === 'escape') return zoom.isActive() ? zoom.reset() : close();
         if (action.type === 'resetZoom') return zoom.reset();
         if (action.type === 'settings') return showSettingsModal();
+        if (action.type === 'toggleTheme') return void toggleTheme();
         if (['csv', 'copyData', 'copyImage'].includes(action.type)) return void exportData(action.type);
         if (action.type === 'refresh') return void load(true);
         const previous = state;
@@ -111,6 +112,10 @@ export function showGraphModal() {
         if (needsLoad || state.compareYear !== previous.compareYear) return void load();
         if (['mode', 'extraction'].includes(action.type)) zoom.reset();
         try { derive(); draw(); } catch (error) { view.notice(error.message, true); }
+    }
+    async function toggleTheme() {
+        try { await settingsStore.save({ dark: !settingsStore.get().dark }); }
+        catch { if (!closed) view.notice('表示モードを保存できませんでした。もう一度お試しください。', true); }
     }
     void load();
 }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "資産推移グラフ for マネーフォワード ME",
-  "version": "2.10.1",
+  "version": "2.11.0",
   "description": "マネーフォワード MEの資産推移をグラフで表示する非公式の拡張機能です。毎月の指定日の資産額、内訳、前回からの増減を確認できます。CSV保存にも対応しています。",
   "permissions": [
     "storage"

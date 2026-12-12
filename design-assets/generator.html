@@ -4,25 +4,26 @@
 <title>資産推移グラフ ストア掲載画像</title>
 <style>
 * { box-sizing: border-box; }
-body { margin: 0; padding: 40px; background: #d8dadd; color: #26303b; font-family: 'Hiragino Sans', sans-serif; }
-.asset { position: relative; overflow: hidden; margin-bottom: 40px; background: #f8f9fa; }
+body { margin: 0; padding: 40px; background: #d8dadd; color: #1d1d1f; font-family: -apple-system, 'Hiragino Sans', sans-serif; }
+.asset { position: relative; overflow: hidden; margin-bottom: 40px; background: #f5f7fb; }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand img { width: 32px; height: 32px; }
-.name { font-weight: 600; }
+.name { font-weight: 600; letter-spacing: -.03em; }
 .small { width: 440px; height: 280px; padding: 20px 24px; }
 .small .name { font-size: 24px; }
 .small p { margin: 8px 0 0; font-size: 13px; }
-.small .crop { position: absolute; left:24px; top:96px; width:392px; height:146px; overflow:hidden; border:1px solid #d4d8dd; }
-.small .product { position:absolute; width:392px; left:0; top:-135px; }
+.small .product { position:absolute; width:392px; height:146px; left:24px; top:96px; object-fit:contain; background:#fff; border-radius:12px; padding:0 8px; }
 .small .sample { position:absolute; bottom:12px; right:24px; font-size:10px; color:#626a72; }
 .marquee { width: 1400px; height: 560px; padding: 48px 32px; }
 .marquee .name { font-size: 30px; }
 .marquee .service { margin: 18px 0 48px; font-size: 16px; line-height: 1.8; }
 .marquee .description { font-size: 18px; line-height: 2; margin:0; }
-.marquee .product { position:absolute; width:936px; height:560px; object-fit:contain; background:#0a0e14; right:0; top:0; }
+.marquee .product { position:absolute; max-width:974px; max-height:528px; right:16px; top:50%; transform:translateY(-50%); }
 .marquee .sample { position:absolute; bottom:14px; left:32px; font-size:12px; color:#626a72; }
 .screenshot { width:1280px; height:800px; }
-.screen { display:block; width:1280px; height:750px; object-fit:contain; background:#0a0e14; }
+.screen { display:flex; align-items:center; justify-content:center; width:1280px; height:750px; padding:14px; background:#e4eaf3; }
+.screen img { max-width:100%; max-height:100%; }
+.screenshot[data-theme=dark] .screen { background:#14161c; }
 footer { height:50px; padding:0 24px; display:flex; align-items:center; justify-content:space-between; gap:20px; }
 footer p { margin:0; font-size:16px; }
 footer span { font-size:12px; color:#626a72; white-space:nowrap; }
@@ -30,14 +31,14 @@ footer span { font-size:12px; color:#626a72; white-space:nowrap; }
 <section class="asset small" id="promo-440">
 <div class="brand"><img src="/bundle/src/assets/icon.svg" alt=""><span class="name" data-text>資産推移グラフ</span></div>
 <p data-text>マネーフォワード ME用の非公式拡張機能</p>
-<div class="crop"><img class="product" alt="合計グラフの一部"></div>
+<img class="product" alt="毎月12日の資産総額の推移">
 <span class="sample" data-text>画面はサンプルデータです</span>
 </section>
 <section class="asset marquee" id="marquee-1400">
 <div class="brand"><img src="/bundle/src/assets/icon.svg" alt=""><span class="name" data-text>資産推移グラフ</span></div>
 <p class="service" data-text>マネーフォワード ME用の<br>非公式拡張機能</p>
-<p class="description" data-text>毎月の指定日で表示<br>合計・内訳・増減の切り替え<br>CSV保存</p>
+<p class="description" data-text>毎月の指定日で表示<br>合計・内訳・増減の切り替え<br>前年との比較<br>CSV保存・画像コピー</p>
 <span class="sample" data-text>画面はサンプルデータです</span>
-<img class="product" alt="毎月15日の合計グラフ">
+<img class="product" alt="毎月12日の資産総額を表示した画面">
 </section>
 </html>

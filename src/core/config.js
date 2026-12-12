@@ -74,5 +74,11 @@ export const settingsStore = createSettingsStore();
 
 export function applySettings(root, { theme, dark }) {
     root.dataset.theme = dark ? 'dark' : 'light';
-    for (let i = 1; i <= 4; i++) root.style.setProperty(`--mf-accent-${i}`, theme[`color${i}`]);
+    // Keep the saved Graphite Blue preset stable. Its display colors follow the active surface.
+    const standard = COLOR_PRESETS[0].colors.every((color, i) => color === theme[`color${i + 1}`]);
+    for (let i = 1; i <= 4; i++) {
+        const name = `--mf-accent-${i}`;
+        if (standard) root.style.removeProperty(name);
+        else root.style.setProperty(name, theme[`color${i}`]);
+    }
 }
